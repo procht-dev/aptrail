@@ -1,0 +1,164 @@
+@import "@xyflow/react/dist/style.css";
+@import "tailwindcss";
+
+:root {
+  --surface-canvas: #05070b;
+  --surface-node: #0f131b;
+  --surface-elevated: #141923;
+  --surface-hover: #1c2331;
+  --border-hairline: #232a3a;
+  --border-strong: #333e56;
+
+  --text-primary: #eef2f8;
+  --text-secondary: #949fb1;
+  --text-muted: #566074;
+
+  --state-available: #60a5fa;
+  --state-progress: #f59e0b;
+  --state-completed: #10b981;
+  --state-mastered: #eab308;
+  --state-danger: #ef4444;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--surface-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Transparent React Flow surface so Great Sage animated canvas shines through */
+.react-flow {
+  background-color: transparent !important;
+}
+
+.react-flow__pane {
+  cursor: grab;
+}
+
+.react-flow__pane:active {
+  cursor: grabbing;
+}
+
+.react-flow__node {
+  cursor: pointer;
+}
+
+/* Bring hovered or selected circular nodes above sibling labels so hover HUD never clips */
+.react-flow__node.selected,
+.react-flow__node:hover {
+  z-index: 1000 !important;
+}
+
+.react-flow__handle {
+  width: 8px;
+  height: 8px;
+  background-color: #131823;
+  border: 1.5px solid #4a5878;
+  transition: transform 140ms ease, background-color 140ms ease, border-color 140ms ease, opacity
+    140ms ease;
+}
+
+.react-flow__handle:hover {
+  transform: scale(1.45);
+  background-color: #93c5fd;
+  border-color: #ffffff;
+}
+
+.react-flow__attribution {
+  background: transparent !important;
+  color: #363e50 !important;
+  font-size: 10px !important;
+}
+
+.react-flow__attribution a {
+  color: #4a556d !important;
+}
+
+.react-flow__minimap {
+  background-color: rgba(12, 15, 22, 0.88) !important;
+  border: 1px solid var(--border-hairline) !important;
+  border-radius: 12px !important;
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+}
+
+/* Signature Great Sage & Unlock Animations */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes trail-wire-pulse {
+    0% {
+      stroke-dashoffset: 140;
+      opacity: 1;
+    }
+    100% {
+      stroke-dashoffset: 0;
+      opacity: 0;
+    }
+  }
+
+  @keyframes sage-reticle-spin {
+    0% {
+      transform: rotate(0deg);
+    }
+    100% {
+      transform: rotate(360deg);
+    }
+  }
+
+  @keyframes hud-pop-in {
+    0% {
+      opacity: 0;
+      transform: translate(-50%, 6px) scale(0.96);
+    }
+    100% {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1);
+    }
+  }
+
+  .animate-wire-pulse {
+    stroke-dasharray: 32 140;
+    animation: trail-wire-pulse 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  .animate-sage-reticle {
+    animation: sage-reticle-spin 16s linear infinite;
+  }
+
+  .animate-hud-pop {
+    animation: hud-pop-in 170ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}
+
+/* Subtle dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #252c3b;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #364056;
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Aptrail — Skill Trail & Goal Tracker",
+  "short_name": "Aptrail",
+  "description": "Local-first node-based goal tracker and playable DAG skill-tree.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0D10",
+  "theme_color": "#0B0D10",
+  "orientation": "any"
+}
