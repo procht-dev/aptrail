@@ -3,9 +3,20 @@
 import { getNodeBreadcrumb } from "@/core/dag/graph-queries";
 import type { ManualStatus, MetricConfig, NodeType, UnlockMode } from "@/core/dag/types";
 import { isSatisfyingState } from "@/core/dag/unlock-engine";
+import { NODE_ICON_OPTIONS } from "@/features/canvas/nodes/node-icons";
 import { useBoardStore } from "@/store/board-store";
 import { useUiStore } from "@/store/ui-store";
-import { ExternalLink, GitBranchPlus, Lock, Minus, Plus, Trash2, Unlock, X } from "lucide-react";
+import {
+  ExternalLink,
+  GitBranchPlus,
+  ImagePlus,
+  Lock,
+  Minus,
+  Plus,
+  Trash2,
+  Unlock,
+  X,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 
 export function NodeInspector() {
@@ -27,9 +38,11 @@ export function NodeInspector() {
   const deleteNode = useBoardStore((s) => s.deleteNode);
 
   const selectedNodeId = useUiStore((s) => s.selectedNodeId);
+  const isEditMode = useUiStore((s) => s.isEditMode);
   const isInspectorOpen = useUiStore((s) => s.isInspectorOpen);
   const setInspectorOpen = useUiStore((s) => s.setInspectorOpen);
   const selectNode = useUiStore((s) => s.selectNode);
+  const requestConfirm = useUiStore((s) => s.requestConfirm);
 
   const [newSubItemLabel, setNewSubItemLabel] = useState("");
   const [newResTitle, setNewResTitle] = useState("");
@@ -66,23 +79,23 @@ export function NodeInspector() {
       .filter((x): x is { id: string; title: string; satisfied: boolean } => x !== null);
   }, [node, nodes, edges, evaluation.evaluations]);
 
-  if (!isInspectorOpen || !node || !nodeEval) return null;
+  if (!isEditMode || !isInspectorOpen || !node || !nodeEval) return null;
 
   const isLocked = nodeEval.computedState === "locked";
 
   return (
-    <aside className="fixed inset-x-0 bottom-0 z-30 flex max-h-[80vh] flex-col rounded-t-2xl border-t border-[#283248] bg-[#0C1018]/96 shadow-2xl backdrop-blur-md md:static md:max-h-none md:w-[376px] md:shrink-0 md:rounded-none md:border-l md:border-t-0 md:border-[#1E2638] md:shadow-none">
+    <aside className="animate-drawer-enter fixed inset-x-0 bottom-0 z-30 flex max-h-[82vh] flex-col rounded-t-2xl border-t border-[#393E46]/12 bg-[#F7F7F7] shadow-[0_-12px_40px_rgba(57,62,70,0.14)] dark:border-[#F7F7F7]/10 dark:bg-[#22252A] md:static md:max-h-none md:w-[376px] md:shrink-0 md:rounded-none md:border-l md:border-t-0 md:shadow-none">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-[#1E2638] px-4 py-3">
+      <div className="flex items-center justify-between border-b border-[#393E46]/10 bg-[#EEEEEE]/70 px-4 py-3 dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]">
         <div className="min-w-0 pr-2">
-          <p className="truncate text-[11.5px] text-[#7D8697]">
+          <p className="truncate text-[11.5px] font-medium text-[#929AAB]">
             {breadcrumb.length > 0 ? breadcrumb.join(" › ") : "Skill trail node"}
           </p>
         </div>
         <button
           type="button"
           onClick={() => setInspectorOpen(false)}
-          className="rounded-md p-1 text-[#7D8697] transition-colors hover:bg-[#1A2130] hover:text-[#ECEFF4]"
+          className="rounded-lg p-1 text-[#929AAB] hover:bg-white hover:text-[#393E46] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
           title="Close inspector (Esc)"
         >
           <X className="h-4 w-4" />
@@ -90,7 +103,7 @@ export function NodeInspector() {
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 space-y-5 overflow-y-auto p-4">
+      <div className="flex-1 space-y-4 overflow-y-auto p-4">
         {/* Title & Summary */}
         <div className="space-y-2">
           <input
@@ -98,23 +111,208 @@ export function NodeInspector() {
             value={node.title}
             onChange={(e) => updateNodeFields(node.id, { title: e.target.value })}
             placeholder="Milestone title"
-            className="w-full rounded-lg border border-transparent bg-transparent px-1.5 py-1 text-[17px] font-semibold tracking-[-0.01em] text-[#ECEFF4] focus:border-[#3B82F6] focus:bg-[#0E1117] focus:outline-none"
+            className="w-full rounded-xl border border-transparent bg-transparent px-2 py-1 text-[17px] font-semibold tracking-[-0.015em] text-[#393E46] focus:border-[#393E46]/25 focus:bg-white focus:outline-none dark:text-[#F7F7F7] dark:focus:border-[#F7F7F7]/20 dark:focus:bg-[#2B2F36]"
           />
           <textarea
             rows={2}
             value={node.summary}
             onChange={(e) => updateNodeFields(node.id, { summary: e.target.value })}
             placeholder="Short objective or clear pass standard..."
-            className="w-full resize-none rounded-lg border border-[#222836] bg-[#0E1117] px-2.5 py-2 text-[12.5px] leading-relaxed text-[#C8D0DF] placeholder-[#566072] focus:border-[#3B82F6] focus:outline-none"
+            className="w-full resize-none rounded-xl border border-[#393E46]/12 bg-white px-3 py-2 text-[12.5px] leading-relaxed text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7]"
           />
+        </div>
+
+        {/* Node Icon Picker & Custom Circular Icon Image */}
+        <div className="space-y-2.5 rounded-2xl border border-[#393E46]/10 bg-white p-3.5 shadow-[0_1px_3px_rgba(57,62,70,0.04)] dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]">
+          <div className="flex items-center justify-between">
+            <span className="text-[12px] font-semibold text-[#393E46] dark:text-[#F7F7F7]">
+              Node icon
+            </span>
+            <div className="flex items-center gap-2">
+              {(node.iconName || node.iconImageUrl) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateNodeFields(node.id, { iconName: null, iconImageUrl: null })
+                  }
+                  className="text-[11px] font-medium text-[#929AAB] hover:text-red-500"
+                >
+                  Reset
+                </button>
+              )}
+              <label className="cursor-pointer rounded-lg border border-[#393E46]/15 bg-[#EEEEEE] px-2.5 py-1 text-[11px] font-medium text-[#393E46] transition-colors hover:bg-[#393E46] hover:text-[#F7F7F7] dark:border-[#F7F7F7]/15 dark:bg-[#393E46] dark:text-[#F7F7F7] dark:hover:bg-[#EEEEEE] dark:hover:text-[#22252A]">
+                Select image
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      if (typeof reader.result === "string") {
+                        updateNodeFields(node.id, {
+                          iconImageUrl: reader.result,
+                          iconName: null,
+                        });
+                      }
+                    };
+                    reader.readAsDataURL(file);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+
+          {node.iconImageUrl && (
+            <div className="flex items-center gap-2.5 rounded-xl bg-[#F7F7F7] p-2 dark:bg-[#22252A]">
+              <div className="h-9 w-9 shrink-0 rounded-full border border-[#393E46]/15 bg-white p-1 dark:border-[#F7F7F7]/15 dark:bg-[#2B2F36]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={node.iconImageUrl}
+                  alt="Node icon"
+                  className="h-full w-full rounded-full object-cover"
+                />
+              </div>
+              <span className="flex-1 text-[11.5px] text-[#646B77] dark:text-[#C5CBD6]">
+                Custom circular icon active
+              </span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-8 gap-1.5">
+            {NODE_ICON_OPTIONS.map(({ id, label, Icon }) => {
+              const isSelected = !node.iconImageUrl && node.iconName === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  title={label}
+                  onClick={() =>
+                    updateNodeFields(node.id, {
+                      iconName: isSelected ? null : id,
+                      iconImageUrl: null,
+                    })
+                  }
+                  className={`flex h-8 w-full items-center justify-center rounded-lg border transition-colors ${
+                    isSelected
+                      ? "border-[#393E46] bg-[#393E46] text-[#F7F7F7] dark:border-[#EEEEEE] dark:bg-[#EEEEEE] dark:text-[#22252A]"
+                      : "border-transparent bg-[#F7F7F7] text-[#646B77] hover:bg-[#EEEEEE] hover:text-[#393E46] dark:bg-[#22252A] dark:text-[#929AAB] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Visual Reference Image (shown on node hover) */}
+        <div className="space-y-2.5 rounded-2xl border border-[#393E46]/10 bg-white p-3.5 shadow-[0_1px_3px_rgba(57,62,70,0.04)] dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#393E46] dark:text-[#F7F7F7]">
+              <ImagePlus className="h-3.5 w-3.5 text-[#929AAB]" />
+              Hover reference image
+            </span>
+            {node.imageUrl && (
+              <button
+                type="button"
+                onClick={() => updateNodeFields(node.id, { imageUrl: null })}
+                className="text-[11px] font-medium text-[#929AAB] hover:text-red-500"
+              >
+                Remove
+              </button>
+            )}
+          </div>
+
+          {node.imageUrl && (
+            <>
+              <div className="overflow-hidden rounded-xl border border-[#393E46]/10 bg-[#F7F7F7] dark:border-[#F7F7F7]/10 dark:bg-[#22252A]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={node.imageUrl}
+                  alt={node.title}
+                  className="max-h-36 w-full object-cover"
+                />
+              </div>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-xl bg-[#F7F7F7] px-2.5 py-2 text-[12px] font-medium text-[#393E46] dark:bg-[#22252A] dark:text-[#F7F7F7]">
+                <span>Show image as node</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(node.showImageAsNode)}
+                  onChange={(e) =>
+                    updateNodeFields(node.id, { showImageAsNode: e.target.checked })
+                  }
+                  className="h-3.5 w-3.5 rounded accent-[#393E46] dark:accent-[#EEEEEE]"
+                />
+              </label>
+
+              {node.showImageAsNode && (
+                <div className="space-y-1 px-0.5">
+                  <div className="flex items-center justify-between text-[11px] text-[#929AAB]">
+                    <span>Image node size</span>
+                    <span className="font-mono-tabular font-medium text-[#393E46] dark:text-[#F7F7F7]">
+                      {node.imageSize ?? 76}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={48}
+                    max={220}
+                    step={4}
+                    value={node.imageSize ?? 76}
+                    onChange={(e) =>
+                      updateNodeFields(node.id, { imageSize: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#393E46] dark:accent-[#EEEEEE]"
+                  />
+                </div>
+              )}
+            </>
+          )}
+
+          <div className="flex items-center gap-2">
+            <input
+              type="url"
+              value={node.imageUrl?.startsWith("data:") ? "" : (node.imageUrl ?? "")}
+              onChange={(e) =>
+                updateNodeFields(node.id, { imageUrl: e.target.value.trim() || null })
+              }
+              placeholder="Paste image URL..."
+              className="min-w-0 flex-1 rounded-xl border border-[#393E46]/12 bg-[#F7F7F7] px-2.5 py-1.5 text-[12px] text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:bg-white focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#22252A] dark:text-[#F7F7F7]"
+            />
+            <label className="shrink-0 cursor-pointer rounded-xl border border-[#393E46]/15 bg-[#EEEEEE] px-3 py-1.5 text-[11.5px] font-medium text-[#393E46] transition-colors hover:bg-[#393E46] hover:text-[#F7F7F7] dark:border-[#F7F7F7]/15 dark:bg-[#393E46] dark:text-[#F7F7F7] dark:hover:bg-[#EEEEEE] dark:hover:text-[#22252A]">
+              Upload
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (typeof reader.result === "string") {
+                      updateNodeFields(node.id, { imageUrl: reader.result });
+                    }
+                  };
+                  reader.readAsDataURL(file);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </div>
         </div>
 
         {/* Locked Explanation & Force Unlock */}
         {isLocked && (
-          <div className="rounded-xl border border-[#2A3142] bg-[#0E1117] p-3">
+          <div className="rounded-2xl border border-[#393E46]/10 bg-white p-3.5 shadow-[0_1px_3px_rgba(57,62,70,0.04)] dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]">
             <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2 text-[12.5px] font-medium text-[#C8D0DF]">
-                <Lock className="h-3.5 w-3.5 text-[#8E96A4]" />
+              <div className="flex items-center gap-2 text-[12.5px] font-medium text-[#393E46] dark:text-[#F7F7F7]">
+                <Lock className="h-3.5 w-3.5 text-[#929AAB]" />
                 <span>
                   Locked ({nodeEval.satisfiedPrereqCount} of {nodeEval.requiredPrereqCount}{" "}
                   prerequisites complete)
@@ -123,7 +321,7 @@ export function NodeInspector() {
               <button
                 type="button"
                 onClick={() => updateNodeFields(node.id, { forceUnlocked: true })}
-                className="shrink-0 rounded-md border border-[#313A4E] bg-[#181D27] px-2 py-1 text-[11px] text-[#93C5FD] hover:border-[#3B82F6]"
+                className="shrink-0 rounded-lg border border-[#393E46]/15 bg-[#EEEEEE] px-2 py-1 text-[11px] font-medium text-[#393E46] hover:bg-[#393E46] hover:text-[#F7F7F7] dark:border-[#F7F7F7]/15 dark:bg-[#393E46] dark:text-[#F7F7F7] dark:hover:bg-[#EEEEEE] dark:hover:text-[#22252A]"
               >
                 Bypass lock
               </button>
@@ -135,13 +333,15 @@ export function NodeInspector() {
                     <button
                       type="button"
                       onClick={() => selectNode(pr.id)}
-                      className="truncate text-left text-[#8E96A4] hover:text-[#ECEFF4] hover:underline"
+                      className="truncate text-left text-[#646B77] hover:text-[#393E46] hover:underline dark:text-[#C5CBD6] dark:hover:text-[#F7F7F7]"
                     >
                       {pr.title}
                     </button>
                     <span
                       className={
-                        pr.satisfied ? "text-[#10B981]" : "font-mono-tabular text-[#687285]"
+                        pr.satisfied
+                          ? "font-medium text-[#393E46] dark:text-[#F7F7F7]"
+                          : "font-mono-tabular text-[#929AAB]"
                       }
                     >
                       {pr.satisfied ? "Done" : "Pending"}
@@ -154,15 +354,15 @@ export function NodeInspector() {
         )}
 
         {node.forceUnlocked && (
-          <div className="flex items-center justify-between rounded-lg border border-[#3B82F6]/35 bg-[#3B82F6]/10 px-3 py-2 text-[12px] text-[#BFDBFE]">
-            <span className="inline-flex items-center gap-1.5">
-              <Unlock className="h-3.5 w-3.5" />
-              Prerequisites manually bypassed
+          <div className="flex items-center justify-between rounded-xl border border-[#393E46]/15 bg-[#EEEEEE] px-3 py-2 text-[12px] text-[#393E46] dark:border-[#F7F7F7]/15 dark:bg-[#2B2F36] dark:text-[#F7F7F7]">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Unlock className="h-3.5 w-3.5 text-[#929AAB]" />
+              Prerequisites bypassed
             </span>
             <button
               type="button"
               onClick={() => updateNodeFields(node.id, { forceUnlocked: false })}
-              className="text-[11.5px] underline hover:text-white"
+              className="text-[11.5px] underline hover:text-[#2B2F36] dark:hover:text-white"
             >
               Restore gate
             </button>
@@ -172,12 +372,12 @@ export function NodeInspector() {
         {/* Node Status & Tier Controls */}
         <div className="grid grid-cols-2 gap-2.5">
           <div>
-            <label className="mb-1 block text-[11.5px] text-[#8E96A4]">Status</label>
+            <label className="mb-1 block text-[11.5px] font-medium text-[#929AAB]">Status</label>
             <select
               disabled={isLocked}
               value={node.manualStatus}
               onChange={(e) => setNodeManualStatus(node.id, e.target.value as ManualStatus)}
-              className="w-full rounded-lg border border-[#252B3A] bg-[#0E1117] px-2.5 py-1.5 text-[12.5px] text-[#ECEFF4] focus:border-[#3B82F6] focus:outline-none disabled:opacity-45"
+              className="w-full rounded-xl border border-[#393E46]/12 bg-white px-2.5 py-1.5 text-[12.5px] text-[#393E46] focus:border-[#393E46]/40 focus:outline-none disabled:opacity-45 dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7]"
             >
               <option value="idle">Ready / Not started</option>
               <option value="in_progress">In progress</option>
@@ -187,11 +387,11 @@ export function NodeInspector() {
           </div>
 
           <div>
-            <label className="mb-1 block text-[11.5px] text-[#8E96A4]">Node tier</label>
+            <label className="mb-1 block text-[11.5px] font-medium text-[#929AAB]">Node tier</label>
             <select
               value={node.type}
               onChange={(e) => updateNodeFields(node.id, { type: e.target.value as NodeType })}
-              className="w-full rounded-lg border border-[#252B3A] bg-[#0E1117] px-2.5 py-1.5 text-[12.5px] text-[#ECEFF4] focus:border-[#3B82F6] focus:outline-none"
+              className="w-full rounded-xl border border-[#393E46]/12 bg-white px-2.5 py-1.5 text-[12.5px] text-[#393E46] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7]"
             >
               <option value="root">Root foundation</option>
               <option value="domain">Domain branch</option>
@@ -203,13 +403,13 @@ export function NodeInspector() {
 
         {/* Prerequisite Gate Logic (ALL / ANY / THRESHOLD) */}
         {upstreamPrereqs.length >= 2 && (
-          <div className="rounded-xl border border-[#222836] bg-[#0E1117] p-3">
+          <div className="rounded-2xl border border-[#393E46]/10 bg-white p-3.5 shadow-[0_1px_3px_rgba(57,62,70,0.04)] dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]">
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-[12px] font-medium text-[#C8D0DF]">
+              <span className="text-[12px] font-semibold text-[#393E46] dark:text-[#F7F7F7]">
                 Unlock rule ({upstreamPrereqs.length} prerequisites)
               </span>
             </div>
-            <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#151923] p-1">
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#EEEEEE] p-1 dark:bg-[#22252A]">
               {(
                 [
                   { mode: "ALL", label: "All required" },
@@ -221,10 +421,10 @@ export function NodeInspector() {
                   key={opt.mode}
                   type="button"
                   onClick={() => updateNodeFields(node.id, { unlockMode: opt.mode })}
-                  className={`rounded-md py-1 text-[11.5px] font-medium transition-colors ${
+                  className={`rounded-lg py-1 text-[11.5px] font-medium ${
                     node.unlockMode === opt.mode
-                      ? "bg-[#242C3D] text-[#ECEFF4] shadow-sm"
-                      : "text-[#7D8697] hover:text-[#C8D0DF]"
+                      ? "bg-white text-[#393E46] shadow-xs dark:bg-[#393E46] dark:text-[#F7F7F7]"
+                      : "text-[#929AAB] hover:text-[#393E46] dark:hover:text-[#F7F7F7]"
                   }`}
                 >
                   {opt.label}
@@ -233,7 +433,7 @@ export function NodeInspector() {
             </div>
 
             {node.unlockMode === "THRESHOLD" && (
-              <div className="mt-2.5 flex items-center justify-between text-[12px] text-[#9BA4B5]">
+              <div className="mt-2.5 flex items-center justify-between text-[12px] text-[#646B77] dark:text-[#C5CBD6]">
                 <span>Minimum completed prerequisites</span>
                 <input
                   type="number"
@@ -245,7 +445,7 @@ export function NodeInspector() {
                       unlockThreshold: Math.max(1, Number(e.target.value) || 1),
                     })
                   }
-                  className="font-mono-tabular w-16 rounded border border-[#2B3244] bg-[#13161C] px-2 py-1 text-right text-[#ECEFF4]"
+                  className="font-mono-tabular w-16 rounded-lg border border-[#393E46]/15 bg-[#F7F7F7] px-2 py-1 text-right text-[#393E46] dark:border-[#F7F7F7]/15 dark:bg-[#22252A] dark:text-[#F7F7F7]"
                 />
               </div>
             )}
@@ -253,12 +453,14 @@ export function NodeInspector() {
         )}
 
         {/* Finite Milestone Metric Section */}
-        <div className="rounded-xl border border-[#222836] bg-[#0E1117] p-3">
+        <div className="rounded-2xl border border-[#393E46]/10 bg-white p-3.5 shadow-[0_1px_3px_rgba(57,62,70,0.04)] dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]">
           <div className="mb-2.5 flex items-center justify-between">
-            <span className="text-[12px] font-medium text-[#C8D0DF]">Milestone tracking</span>
+            <span className="text-[12px] font-semibold text-[#393E46] dark:text-[#F7F7F7]">
+              Milestone tracking
+            </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#151923] p-1">
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#EEEEEE] p-1 dark:bg-[#22252A]">
             {(
               [
                 { kind: "boolean", label: "Checkbox" },
@@ -270,10 +472,10 @@ export function NodeInspector() {
                 key={tab.kind}
                 type="button"
                 onClick={() => setNodeMetricKind(node.id, tab.kind)}
-                className={`rounded-md py-1 text-[11.5px] font-medium transition-colors ${
+                className={`rounded-lg py-1 text-[11.5px] font-medium ${
                   node.metricConfig.kind === tab.kind
-                    ? "bg-[#242C3D] text-[#ECEFF4]"
-                    : "text-[#7D8697] hover:text-[#C8D0DF]"
+                    ? "bg-white text-[#393E46] shadow-xs dark:bg-[#393E46] dark:text-[#F7F7F7]"
+                    : "text-[#929AAB] hover:text-[#393E46] dark:hover:text-[#F7F7F7]"
                 }`}
               >
                 {tab.label}
@@ -285,16 +487,16 @@ export function NodeInspector() {
           {node.metricConfig.kind === "numeric" && (
             <div className="mt-3 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="font-mono-tabular text-[14px] font-semibold text-[#ECEFF4]">
+                <span className="font-mono-tabular text-[14px] font-semibold text-[#393E46] dark:text-[#F7F7F7]">
                   {node.metricConfig.current} / {node.metricConfig.target}{" "}
-                  <span className="font-normal text-[#8E96A4]">{node.metricConfig.unit}</span>
+                  <span className="font-normal text-[#929AAB]">{node.metricConfig.unit}</span>
                 </span>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
                     disabled={isLocked}
                     onClick={() => incrementNumericMetric(node.id, -1)}
-                    className="flex h-7 w-7 items-center justify-center rounded border border-[#2B3244] bg-[#161A23] text-[#C8D0DF] hover:bg-[#1F2533] disabled:opacity-40"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#393E46]/12 bg-[#F7F7F7] text-[#393E46] hover:bg-[#EEEEEE] disabled:opacity-40 dark:border-[#F7F7F7]/12 dark:bg-[#22252A] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
                   >
                     <Minus className="h-3.5 w-3.5" />
                   </button>
@@ -302,7 +504,7 @@ export function NodeInspector() {
                     type="button"
                     disabled={isLocked}
                     onClick={() => incrementNumericMetric(node.id, 1)}
-                    className="font-mono-tabular h-7 rounded border border-[#3B82F6]/45 bg-[#3B82F6]/15 px-2 text-[11.5px] text-[#93C5FD] hover:bg-[#3B82F6]/25 disabled:opacity-40"
+                    className="font-mono-tabular h-7 rounded-lg bg-[#393E46] px-2.5 text-[11.5px] font-medium text-[#F7F7F7] hover:bg-[#2B2F36] disabled:opacity-40 dark:bg-[#EEEEEE] dark:text-[#22252A] dark:hover:bg-white"
                   >
                     +1
                   </button>
@@ -310,7 +512,7 @@ export function NodeInspector() {
                     type="button"
                     disabled={isLocked}
                     onClick={() => incrementNumericMetric(node.id, 5)}
-                    className="font-mono-tabular h-7 rounded border border-[#2B3244] bg-[#161A23] px-2 text-[11.5px] text-[#C8D0DF] hover:bg-[#1F2533] disabled:opacity-40"
+                    className="font-mono-tabular h-7 rounded-lg border border-[#393E46]/12 bg-[#F7F7F7] px-2 text-[11.5px] text-[#393E46] hover:bg-[#EEEEEE] disabled:opacity-40 dark:border-[#F7F7F7]/12 dark:bg-[#22252A] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
                   >
                     +5
                   </button>
@@ -319,7 +521,9 @@ export function NodeInspector() {
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="mb-1 block text-[11px] text-[#7D8697]">Target goal</label>
+                  <label className="mb-1 block text-[11px] font-medium text-[#929AAB]">
+                    Target goal
+                  </label>
                   <input
                     type="number"
                     min={1}
@@ -329,17 +533,17 @@ export function NodeInspector() {
                         target: Math.max(1, Number(e.target.value) || 1),
                       })
                     }
-                    className="font-mono-tabular w-full rounded border border-[#262D3E] bg-[#13161C] px-2 py-1 text-[12px] text-[#ECEFF4]"
+                    className="font-mono-tabular w-full rounded-lg border border-[#393E46]/12 bg-[#F7F7F7] px-2.5 py-1 text-[12px] text-[#393E46] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#22252A] dark:text-[#F7F7F7]"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-[#7D8697]">Unit</label>
+                  <label className="mb-1 block text-[11px] font-medium text-[#929AAB]">Unit</label>
                   <input
                     type="text"
                     value={node.metricConfig.unit}
                     onChange={(e) => updateNumericMetricConfig(node.id, { unit: e.target.value })}
                     placeholder="reps, pages..."
-                    className="w-full rounded border border-[#262D3E] bg-[#13161C] px-2 py-1 text-[12px] text-[#ECEFF4]"
+                    className="w-full rounded-lg border border-[#393E46]/12 bg-[#F7F7F7] px-2.5 py-1 text-[12px] text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#22252A] dark:text-[#F7F7F7]"
                   />
                 </div>
               </div>
@@ -352,7 +556,7 @@ export function NodeInspector() {
               {node.metricConfig.items.map((item) => (
                 <div
                   key={item.id}
-                  className="flex items-center justify-between gap-2 rounded-md bg-[#141821] px-2.5 py-1.5"
+                  className="flex items-center justify-between gap-2 rounded-lg bg-[#F7F7F7] px-2.5 py-1.5 dark:bg-[#22252A]"
                 >
                   <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-[12.5px]">
                     <input
@@ -360,11 +564,13 @@ export function NodeInspector() {
                       disabled={isLocked}
                       checked={item.completed}
                       onChange={() => toggleChecklistItem(node.id, item.id)}
-                      className="h-3.5 w-3.5 rounded accent-[#10B981]"
+                      className="h-3.5 w-3.5 rounded accent-[#393E46] dark:accent-[#EEEEEE]"
                     />
                     <span
                       className={`truncate ${
-                        item.completed ? "text-[#6D7688] line-through" : "text-[#D8DEE9]"
+                        item.completed
+                          ? "text-[#929AAB] line-through"
+                          : "text-[#393E46] dark:text-[#F7F7F7]"
                       }`}
                     >
                       {item.label}
@@ -373,7 +579,7 @@ export function NodeInspector() {
                   <button
                     type="button"
                     onClick={() => removeChecklistItem(node.id, item.id)}
-                    className="text-[#5E6778] hover:text-red-400"
+                    className="text-[#929AAB] hover:text-red-500 dark:hover:text-red-400"
                     title="Remove sub-step"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -395,11 +601,11 @@ export function NodeInspector() {
                   value={newSubItemLabel}
                   onChange={(e) => setNewSubItemLabel(e.target.value)}
                   placeholder="Add sub-milestone..."
-                  className="flex-1 rounded border border-[#262D3E] bg-[#13161C] px-2.5 py-1 text-[12px] text-[#ECEFF4] placeholder-[#586173] focus:border-[#3B82F6] focus:outline-none"
+                  className="flex-1 rounded-lg border border-[#393E46]/12 bg-[#F7F7F7] px-2.5 py-1 text-[12px] text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:bg-white focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#22252A] dark:text-[#F7F7F7] dark:focus:border-[#F7F7F7]/30"
                 />
                 <button
                   type="submit"
-                  className="rounded border border-[#2D3548] bg-[#191E2A] px-2.5 py-1 text-[12px] text-[#ECEFF4] hover:border-[#3B82F6]"
+                  className="rounded-lg border border-[#393E46]/15 bg-[#EEEEEE] px-2.5 py-1 text-[12px] font-medium text-[#393E46] hover:bg-[#393E46] hover:text-[#F7F7F7] dark:border-[#F7F7F7]/15 dark:bg-[#393E46] dark:text-[#F7F7F7] dark:hover:bg-[#EEEEEE] dark:hover:text-[#22252A]"
                 >
                   Add
                 </button>
@@ -410,7 +616,7 @@ export function NodeInspector() {
 
         {/* Notes */}
         <div>
-          <label className="mb-1.5 block text-[12px] font-medium text-[#C8D0DF]">
+          <label className="mb-1.5 block text-[12px] font-semibold text-[#393E46] dark:text-[#F7F7F7]">
             Field notes & cues
           </label>
           <textarea
@@ -418,13 +624,13 @@ export function NodeInspector() {
             value={node.notesMd}
             onChange={(e) => updateNodeFields(node.id, { notesMd: e.target.value })}
             placeholder="Form cues, study notes, benchmark weights, or personal reflections..."
-            className="w-full rounded-xl border border-[#222836] bg-[#0E1117] p-3 text-[12.5px] leading-relaxed text-[#D8DEE9] placeholder-[#566072] focus:border-[#3B82F6] focus:outline-none"
+            className="w-full rounded-2xl border border-[#393E46]/12 bg-white p-3 text-[12.5px] leading-relaxed text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7]"
           />
         </div>
 
         {/* Reference Links */}
         <div>
-          <label className="mb-1.5 block text-[12px] font-medium text-[#C8D0DF]">
+          <label className="mb-1.5 block text-[12px] font-semibold text-[#393E46] dark:text-[#F7F7F7]">
             Reference links
           </label>
           {node.resources.length > 0 && (
@@ -432,21 +638,21 @@ export function NodeInspector() {
               {node.resources.map((res) => (
                 <div
                   key={res.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-[#222836] bg-[#0E1117] px-2.5 py-1.5 text-[12px]"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[#393E46]/10 bg-white px-2.5 py-1.5 text-[12px] dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]"
                 >
                   <a
                     href={res.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex min-w-0 items-center gap-1.5 truncate text-[#60A5FA] hover:underline"
+                    className="inline-flex min-w-0 items-center gap-1.5 truncate font-medium text-[#393E46] hover:underline dark:text-[#F7F7F7]"
                   >
-                    <ExternalLink className="h-3 w-3 shrink-0" />
+                    <ExternalLink className="h-3 w-3 shrink-0 text-[#929AAB]" />
                     <span className="truncate">{res.title}</span>
                   </a>
                   <button
                     type="button"
                     onClick={() => removeResourceLink(node.id, res.id)}
-                    className="text-[#5E6778] hover:text-red-400"
+                    className="text-[#929AAB] hover:text-red-500 dark:hover:text-red-400"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -470,18 +676,18 @@ export function NodeInspector() {
               value={newResTitle}
               onChange={(e) => setNewResTitle(e.target.value)}
               placeholder="Label"
-              className="min-w-0 rounded border border-[#242B3A] bg-[#0E1117] px-2 py-1 text-[11.5px] text-[#ECEFF4] placeholder-[#566072]"
+              className="min-w-0 rounded-lg border border-[#393E46]/12 bg-white px-2 py-1 text-[11.5px] text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7]"
             />
             <input
               type="text"
               value={newResUrl}
               onChange={(e) => setNewResUrl(e.target.value)}
               placeholder="https://..."
-              className="min-w-0 rounded border border-[#242B3A] bg-[#0E1117] px-2 py-1 text-[11.5px] text-[#ECEFF4] placeholder-[#566072]"
+              className="min-w-0 rounded-lg border border-[#393E46]/12 bg-white px-2 py-1 text-[11.5px] text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7]"
             />
             <button
               type="submit"
-              className="rounded border border-[#2D3548] bg-[#191E2A] px-2 text-[11.5px] text-[#ECEFF4] hover:border-[#3B82F6]"
+              className="rounded-lg border border-[#393E46]/15 bg-[#EEEEEE] px-2 text-[11.5px] text-[#393E46] hover:bg-[#393E46] hover:text-[#F7F7F7] dark:border-[#F7F7F7]/15 dark:bg-[#393E46] dark:text-[#F7F7F7] dark:hover:bg-[#EEEEEE] dark:hover:text-[#22252A]"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
@@ -490,20 +696,27 @@ export function NodeInspector() {
       </div>
 
       {/* Footer Actions */}
-      <div className="flex items-center justify-between border-t border-[#202532] bg-[#101319] px-4 py-3">
+      <div className="flex items-center justify-between border-t border-[#393E46]/10 bg-[#EEEEEE]/75 px-4 py-3 dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]">
         <button
           type="button"
           onClick={() => spawnChildNode(node.id)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[#2B3346] bg-[#181D27] px-3 py-1.5 text-[12px] font-medium text-[#ECEFF4] hover:border-[#3B82F6]"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#393E46]/15 bg-white px-3 py-1.5 text-[12px] font-medium text-[#393E46] shadow-xs hover:bg-[#393E46] hover:text-[#F7F7F7] dark:border-[#F7F7F7]/15 dark:bg-[#393E46] dark:text-[#F7F7F7] dark:hover:bg-[#EEEEEE] dark:hover:text-[#22252A]"
         >
-          <GitBranchPlus className="h-3.5 w-3.5 text-[#60A5FA]" />
+          <GitBranchPlus className="h-3.5 w-3.5" />
           Branch child skill
         </button>
 
         <button
           type="button"
-          onClick={() => deleteNode(node.id)}
-          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[12px] text-[#8E96A4] hover:bg-red-950/40 hover:text-red-300"
+          onClick={() =>
+            requestConfirm({
+              title: "Delete node?",
+              description: `Are you sure you want to delete "${node.title}" and remove its connections?`,
+              confirmLabel: "Delete node",
+              onConfirm: () => deleteNode(node.id),
+            })
+          }
+          className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[12px] font-medium text-[#929AAB] hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/60 dark:hover:text-red-400"
         >
           <Trash2 className="h-3.5 w-3.5" />
           Delete

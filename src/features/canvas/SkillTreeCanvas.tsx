@@ -4,6 +4,8 @@ import { computeDownstreamLeverage } from "@/core/dag/graph-queries";
 import { useBoardStore } from "@/store/board-store";
 import { useUiStore } from "@/store/ui-store";
 import {
+  Background,
+  BackgroundVariant,
   type Connection,
   type EdgeTypes,
   MiniMap,
@@ -14,14 +16,15 @@ import {
   type OnNodesChange,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   applyEdgeChanges,
   applyNodeChanges,
   useReactFlow,
+  useViewport,
 } from "@xyflow/react";
 import { AlertTriangle, Check, Plus, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanvasDock } from "./CanvasDock";
-import { GreatSageBackground } from "./GreatSageBackground";
 import { PrerequisiteEdge, type PrerequisiteFlowEdge } from "./edges/PrerequisiteEdge";
 import {
   type SkillFlowNode,
@@ -37,10 +40,24 @@ const edgeTypes: EdgeTypes = {
   prerequisiteEdge: PrerequisiteEdge,
 };
 
-const NODE_ANCHOR_HALF = 42; // Half of 84x84 circular node anchor container
+const NODE_ANCHOR_HALF = 28; // Half of 56x56 circular node anchor (aligns to 28px grid intersections)
+
+function getCircleRadiusPx(type?: string): number {
+  if (type === "root") return 31;
+  if (type === "domain" || type === "milestone") return 27;
+  return 23;
+}
+
+interface DraftConnectionLine {
+  sourceNodeId: string;
+  flowX: number;
+  flowY: number;
+  snappedTargetId: string | null;
+}
 
 function SkillTreeCanvasInner() {
-  const { fitView, setCenter, getZoom } = useReactFlow();
+  const { fitView, setCenter, getZoom, screenToFlowPosition } = useReactFlow();
+  const viewport = useViewport();
 
   const activeBoard = useBoardStore((s) => s.activeBoard);
   const storeNodes = useBoardStore((s) => s.nodes);
@@ -50,6 +67,7 @@ function SkillTreeCanvasInner() {
   const recentUnlockedNodeIds = useBoardStore((s) => s.recentUnlockedNodeIds);
   const commitNodePositions = useBoardStore((s) => s.commitNodePositions);
   const connectNodes = useBoardStore((s) => s.connectNodes);
+  const spawnChildNode = useBoardStore((s) => s.spawnChildNode);
   const deleteEdge = useBoardStore((s) => s.deleteEdge);
   const toggleNodeCompletion = useBoardStore((s) => s.toggleNodeCompletion);
   const incrementNumericMetric = useBoardStore((s) => s.incrementNumericMetric);
@@ -57,6 +75,10 @@ function SkillTreeCanvasInner() {
   const selectedNodeId = useUiStore((s) => s.selectedNodeId);
   const hoveredNodeId = useUiStore((s) => s.hoveredNodeId);
   const isInspectorOpen = useUiStore((s) => s.isInspectorOpen);
+  const isEditMode = useUiStore((s) => s.isEditMode);
+  const snapToGrid = useUiStore((s) => s.snapToGrid);
+  const theme = useUiStore((s) => s.theme);
+  const doubleClickToProgress = useUiStore((s) => s.doubleClickToProgress);
   const autoCenterOnHover = useUiStore((s) => s.autoCenterOnHover);
   const selectNode = useUiStore((s) => s.selectNode);
   const setHoveredNode = useUiStore((s) => s.setHoveredNode);
@@ -64,10 +86,12 @@ function SkillTreeCanvasInner() {
   const setZoomFromViewportScale = useUiStore((s) => s.setZoomFromViewportScale);
   const focusCanvasRequest = useUiStore((s) => s.focusCanvasRequest);
   const rejectedCycleFeedback = useUiStore((s) => s.rejectedCycleFeedback);
+  const plusDragSession = useUiStore((s) => s.plusDragSession);
+  const clearPlusDrag = useUiStore((s) => s.clearPlusDrag);
 
   const [rfNodes, setRfNodes] = useState<SkillFlowNode[]>([]);
   const [rfEdges, setRfEdges] = useState<PrerequisiteFlowEdge[]>([]);
-  const [viewportOffset, setViewportOffset] = useState({ x: 0, y: 0, zoom: 1 });
+  const [draftLine, setDraftLine] = useState<DraftConnectionLine | null>(null);
 
   const isDraggingRef = useRef(false);
   const isCameraAnimatingRef = useRef(false);
@@ -243,6 +267,8 @@ function SkillTreeCanvasInner() {
           id: edge.id,
           source: edge.sourceNodeId,
           target: edge.targetNodeId,
+          sourceHandle: "out",
+          targetHandle: "in",
           type: "prerequisiteEdge",
           selected: prevSelectedIds.has(edge.id),
           data: {
@@ -320,7 +346,6 @@ function SkillTreeCanvasInner() {
   const onMove: OnMove = useCallback(
     (_event, viewport) => {
       setZoomFromViewportScale(viewport.zoom);
-      setViewportOffset(viewport);
     },
     [setZoomFromViewportScale],
   );
@@ -356,37 +381,102 @@ function SkillTreeCanvasInner() {
     void fitView({ padding: 0.24, maxZoom: 1.1, duration: 300 });
   }, [fitView]);
 
+  // Hold "+" to drag-connect to another node (with snap), or quick-click "+" to branch child
+  useEffect(() => {
+    if (!plusDragSession) {
+      setDraftLine(null);
+      return;
+    }
+
+    let isDraggingLine = false;
+    let latestSnappedId: string | null = null;
+
+    const findSnapTarget = (flowX: number, flowY: number): string | null => {
+      let bestId: string | null = null;
+      let bestDist = 56;
+      for (const n of storeNodes) {
+        if (n.id === plusDragSession.sourceNodeId) continue;
+        const cx = n.positionX + NODE_ANCHOR_HALF;
+        const cy = n.positionY + NODE_ANCHOR_HALF;
+        const d = Math.hypot(flowX - cx, flowY - cy);
+        if (d < bestDist) {
+          bestDist = d;
+          bestId = n.id;
+        }
+      }
+      return bestId;
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const distMoved = Math.hypot(
+        e.clientX - plusDragSession.startClientX,
+        e.clientY - plusDragSession.startClientY,
+      );
+      if (!isDraggingLine && distMoved > 6) {
+        isDraggingLine = true;
+      }
+      if (!isDraggingLine) return;
+
+      const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+      const snappedTargetId = findSnapTarget(flowPos.x, flowPos.y);
+      latestSnappedId = snappedTargetId;
+      setDraftLine({
+        sourceNodeId: plusDragSession.sourceNodeId,
+        flowX: flowPos.x,
+        flowY: flowPos.y,
+        snappedTargetId,
+      });
+    };
+
+    const onPointerUp = () => {
+      if (isDraggingLine) {
+        if (latestSnappedId) {
+          connectNodes(plusDragSession.sourceNodeId, latestSnappedId, "prerequisite");
+        }
+      } else {
+        spawnChildNode(plusDragSession.sourceNodeId, plusDragSession.angleRad);
+      }
+      setDraftLine(null);
+      clearPlusDrag();
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp, { once: true });
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+  }, [plusDragSession, storeNodes, screenToFlowPosition, connectNodes, spawnChildNode, clearPlusDrag]);
+
   const selectedNode = useMemo(
     () => storeNodes.find((n) => n.id === selectedNodeId) ?? null,
     [storeNodes, selectedNodeId],
   );
   const selectedEval = selectedNode ? evaluation.evaluations[selectedNode.id] : undefined;
 
-  return (
-    <div className="relative h-full w-full flex-1 overflow-hidden bg-[#05070B]">
-      {/* Tensura Great Sage Geometric Mind-Space Animated Background */}
-      <GreatSageBackground
-        viewportOffset={viewportOffset}
-        isUnlockPulsing={recentPulseEdgeIds.length > 0}
-        hasActiveSelection={Boolean(selectedNodeId || hoveredNodeId)}
-      />
+  const isDark = theme === "dark";
 
+  return (
+    <div className="relative h-full w-full flex-1 overflow-hidden bg-[#F7F7F7] transition-colors duration-200 dark:bg-[#22252A]">
       {/* Cycle Detection Alert Banner */}
       {rejectedCycleFeedback && (
-        <div className="pointer-events-none absolute left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-red-500/50 bg-[#221114]/95 px-3.5 py-2 text-[12.5px] text-red-200 shadow-lg backdrop-blur-md">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+        <div className="animate-pill-enter pointer-events-none absolute left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-red-500/25 bg-white/95 px-3.5 py-2 text-[12.5px] font-medium text-red-700 shadow-[0_8px_24px_rgba(57,62,70,0.12)] backdrop-blur-md dark:border-red-400/30 dark:bg-[#2B2F36]/95 dark:text-red-300">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-red-500 dark:text-red-400" />
           <span>{rejectedCycleFeedback.message}</span>
         </div>
       )}
 
       {/* Floating Quick-Action Pill for Currently Viewed / Centered Node */}
       {selectedNode && selectedEval && (
-        <div className="pointer-events-auto absolute right-4 top-4 z-20 flex items-center gap-2 rounded-xl border border-[#2C374F] bg-[#0B0F18]/92 px-3 py-2 shadow-2xl backdrop-blur-md">
+        <div
+          key={selectedNode.id}
+          className="animate-pill-enter pointer-events-auto absolute right-4 top-4 z-20 flex items-center gap-2 rounded-xl border border-[#393E46]/12 bg-white/92 px-3.5 py-2 shadow-[0_8px_24px_rgba(57,62,70,0.10),0_1px_3px_rgba(57,62,70,0.06)] backdrop-blur-md dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]/92 dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
+        >
           <div className="mr-1 max-w-[180px]">
-            <div className="truncate text-[12.5px] font-semibold text-white">
+            <div className="truncate text-[12.5px] font-semibold text-[#393E46] dark:text-[#F7F7F7]">
               {selectedNode.title}
             </div>
-            <div className="font-mono-tabular text-[10.5px] text-[#8E96A4]">
+            <div className="font-mono-tabular text-[10.5px] text-[#929AAB]">
               {selectedEval.progressLabel ?? selectedEval.computedState.replace("_", " ")}
             </div>
           </div>
@@ -398,7 +488,7 @@ function SkillTreeCanvasInner() {
               <button
                 type="button"
                 onClick={() => incrementNumericMetric(selectedNode.id, 1)}
-                className="font-mono-tabular inline-flex items-center gap-1 rounded-lg border border-[#3B82F6]/45 bg-[#3B82F6]/15 px-2.5 py-1 text-[11.5px] font-medium text-[#93C5FD] hover:bg-[#3B82F6]/25"
+                className="font-mono-tabular inline-flex items-center gap-1 rounded-lg border border-[#393E46]/18 bg-[#EEEEEE] px-2.5 py-1 text-[11.5px] font-medium text-[#393E46] hover:bg-[#393E46] hover:text-[#F7F7F7] dark:border-[#F7F7F7]/15 dark:bg-[#393E46] dark:text-[#F7F7F7] dark:hover:bg-[#EEEEEE] dark:hover:text-[#22252A]"
               >
                 <Plus className="h-3 w-3" />1
               </button>
@@ -411,8 +501,8 @@ function SkillTreeCanvasInner() {
               className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
                 selectedEval.computedState === "completed" ||
                 selectedEval.computedState === "mastered"
-                  ? "border border-[#2A3346] bg-[#161C28] text-[#94A3B8] hover:text-white"
-                  : "bg-[#10B981] text-[#05070B] hover:bg-[#34D399]"
+                  ? "border border-[#393E46]/15 bg-[#EEEEEE] text-[#393E46] hover:bg-[#E4E4E4] dark:border-[#F7F7F7]/15 dark:bg-[#393E46] dark:text-[#F7F7F7] dark:hover:bg-[#454B55]"
+                  : "bg-[#393E46] text-[#F7F7F7] shadow-sm hover:bg-[#2B2F36] dark:bg-[#EEEEEE] dark:text-[#22252A] dark:hover:bg-white"
               }`}
             >
               <Check className="h-3.5 w-3.5 stroke-[2.5]" />
@@ -425,18 +515,20 @@ function SkillTreeCanvasInner() {
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setInspectorOpen(!isInspectorOpen)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-              isInspectorOpen
-                ? "border-[#60A5FA] bg-[#3B82F6]/20 text-white"
-                : "border-[#2A3346] bg-[#141925] text-[#C8D0DF] hover:border-[#60A5FA]"
-            }`}
-          >
-            <SlidersHorizontal className="h-3 w-3" />
-            <span>{isInspectorOpen ? "Hide details" : "Edit skill"}</span>
-          </button>
+          {isEditMode && (
+            <button
+              type="button"
+              onClick={() => setInspectorOpen(!isInspectorOpen)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                isInspectorOpen
+                  ? "border-[#393E46] bg-[#393E46] text-[#F7F7F7] dark:border-[#EEEEEE] dark:bg-[#EEEEEE] dark:text-[#22252A]"
+                  : "border-[#393E46]/15 bg-[#F7F7F7] text-[#393E46] hover:bg-[#EEEEEE] dark:border-[#F7F7F7]/15 dark:bg-[#22252A] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
+              }`}
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              <span>{isInspectorOpen ? "Hide details" : "Edit skill"}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -452,12 +544,29 @@ function SkillTreeCanvasInner() {
         onNodeMouseEnter={handleNodeMouseEnter}
         onNodeMouseLeave={handleNodeMouseLeave}
         onNodeClick={(_e, node) => {
-          selectNode(node.id);
+          selectNode(node.id, { openInspector: isEditMode });
           centerOnNodeSmoothly(node.id);
         }}
         onNodeDoubleClick={(_e, node) => {
-          selectNode(node.id, { openInspector: true });
-          centerOnNodeSmoothly(node.id);
+          if (isEditMode) {
+            selectNode(node.id, { openInspector: true });
+            centerOnNodeSmoothly(node.id);
+            return;
+          }
+          if (doubleClickToProgress) {
+            const trailNode = storeNodes.find((n) => n.id === node.id);
+            const ev = evaluation.evaluations[node.id];
+            if (!trailNode || !ev || ev.computedState === "locked") return;
+            if (
+              trailNode.metricConfig.kind === "numeric" &&
+              ev.computedState !== "completed" &&
+              ev.computedState !== "mastered"
+            ) {
+              incrementNumericMetric(node.id, 1);
+            } else {
+              toggleNodeCompletion(node.id);
+            }
+          }
         }}
         onPaneClick={() => {
           selectNode(null);
@@ -477,26 +586,106 @@ function SkillTreeCanvasInner() {
           }
           commitNodePositions(updates);
         }}
+        nodesDraggable={isEditMode}
+        nodesConnectable={isEditMode}
+        selectionOnDrag={isEditMode}
+        selectionMode={SelectionMode.Partial}
+        panOnDrag={isEditMode ? [1] : [0, 1]}
+        zoomOnDoubleClick={false}
+        snapToGrid={isEditMode && snapToGrid}
+        snapGrid={[28, 28]}
+        multiSelectionKeyCode={isEditMode ? ["Shift", "Control", "Meta"] : null}
         onlyRenderVisibleElements
         minZoom={0.22}
         maxZoom={1.9}
         fitView
         fitViewOptions={{ padding: 0.24, maxZoom: 1.05 }}
-        deleteKeyCode={["Delete"]}
+        deleteKeyCode={isEditMode ? ["Delete"] : null}
         proOptions={{ hideAttribution: false }}
       >
+        {/* Live Hold-"+" Drag-to-Connect Preview Line */}
+        {draftLine &&
+          (() => {
+            const srcNode = storeNodes.find((n) => n.id === draftLine.sourceNodeId);
+            if (!srcNode) return null;
+            const scx = srcNode.positionX + NODE_ANCHOR_HALF;
+            const scy = srcNode.positionY + NODE_ANCHOR_HALF;
+            const tgtNode = draftLine.snappedTargetId
+              ? storeNodes.find((n) => n.id === draftLine.snappedTargetId)
+              : null;
+
+            const tcx = tgtNode ? tgtNode.positionX + NODE_ANCHOR_HALF : draftLine.flowX;
+            const tcy = tgtNode ? tgtNode.positionY + NODE_ANCHOR_HALF : draftLine.flowY;
+            const dx = tcx - scx;
+            const dy = tcy - scy;
+            const dist = Math.hypot(dx, dy);
+            if (dist < 1) return null;
+
+            const ux = dx / dist;
+            const uy = dy / dist;
+            const sr = getCircleRadiusPx(srcNode.type) + 2;
+            const tr = tgtNode ? getCircleRadiusPx(tgtNode.type) + 2 : 0;
+
+            const sx = (scx + ux * sr) * viewport.zoom + viewport.x;
+            const sy = (scy + uy * sr) * viewport.zoom + viewport.y;
+            const tx = (tcx - ux * tr) * viewport.zoom + viewport.x;
+            const ty = (tcy - uy * tr) * viewport.zoom + viewport.y;
+            const strokeColor = isDark ? "#EEEEEE" : "#393E46";
+
+            return (
+              <svg
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-30 h-full w-full overflow-visible"
+              >
+                <line
+                  x1={sx}
+                  y1={sy}
+                  x2={tx}
+                  y2={ty}
+                  stroke={strokeColor}
+                  strokeWidth={tgtNode ? 2.4 : 1.8}
+                  strokeDasharray={tgtNode ? undefined : "5 5"}
+                  strokeLinecap="round"
+                />
+                {tgtNode && (
+                  <circle
+                    cx={tcx * viewport.zoom + viewport.x}
+                    cy={tcy * viewport.zoom + viewport.y}
+                    r={(getCircleRadiusPx(tgtNode.type) + 6) * viewport.zoom}
+                    fill="none"
+                    stroke={strokeColor}
+                    strokeWidth={1.8}
+                    strokeOpacity={0.55}
+                  />
+                )}
+              </svg>
+            );
+          })()}
+        <Background
+          id="minor-grid"
+          variant={BackgroundVariant.Lines}
+          gap={28}
+          lineWidth={1}
+          color={isDark ? "rgba(146, 154, 171, 0.08)" : "rgba(146, 154, 171, 0.14)"}
+        />
+        <Background
+          id="major-grid"
+          variant={BackgroundVariant.Lines}
+          gap={140}
+          lineWidth={1}
+          color={isDark ? "rgba(146, 154, 171, 0.16)" : "rgba(146, 154, 171, 0.24)"}
+        />
         <MiniMap
           pannable
           zoomable
           className="hidden md:block"
-          maskColor="rgba(5, 7, 11, 0.78)"
+          maskColor={isDark ? "rgba(34, 37, 42, 0.72)" : "rgba(238, 238, 238, 0.72)"}
           nodeColor={(node) => {
             const st = (node as SkillFlowNode).data?.evaluation?.computedState;
-            if (st === "mastered") return "#EAB308";
-            if (st === "completed") return "#10B981";
-            if (st === "in_progress") return "#F59E0B";
-            if (st === "available") return "#60A5FA";
-            return "#334155";
+            if (st === "mastered" || st === "completed") return isDark ? "#EEEEEE" : "#393E46";
+            if (st === "in_progress") return "#D97706";
+            if (st === "available") return isDark ? "#929AAB" : "#6C7483";
+            return isDark ? "#464C57" : "#C4C9D4";
           }}
         />
       </ReactFlow>

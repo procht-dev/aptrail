@@ -8,7 +8,7 @@ export type ComputedState = "locked" | "available" | "in_progress" | "completed"
 
 export type EdgeKind = "prerequisite" | "synergy";
 
-export type LayoutDirection = "TB" | "LR";
+export type LayoutDirection = "TB" | "LR" | "RADIAL";
 
 export interface ChecklistItem {
   id: string;
@@ -60,6 +60,11 @@ export interface TrailNode {
   title: string;
   summary: string;
   notesMd: string;
+  iconName?: string | null;
+  iconImageUrl?: string | null;
+  imageUrl?: string | null;
+  showImageAsNode?: boolean;
+  imageSize?: number;
   positionX: number;
   positionY: number;
   unlockMode: UnlockMode;

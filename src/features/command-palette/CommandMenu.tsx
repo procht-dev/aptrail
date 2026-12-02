@@ -2,7 +2,7 @@
 
 import { useBoardStore } from "@/store/board-store";
 import { useUiStore } from "@/store/ui-store";
-import { Compass, Download, FolderPlus, ListChecks, Search, Sparkles } from "lucide-react";
+import { Compass, Download, FolderPlus, ListChecks, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 interface CommandMenuProps {
@@ -18,7 +18,6 @@ export function CommandMenu({ onExportJson }: CommandMenuProps) {
 
   const nodes = useBoardStore((s) => s.nodes);
   const evaluation = useBoardStore((s) => s.evaluation);
-  const runAutoLayout = useBoardStore((s) => s.runAutoLayout);
 
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -44,23 +43,23 @@ export function CommandMenu({ onExportJson }: CommandMenuProps) {
   return (
     <div
       onClick={close}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/65 px-4 pt-[12vh] backdrop-blur-[2px]"
+      className="animate-backdrop-fade fixed inset-0 z-50 flex items-start justify-center bg-[#393E46]/25 px-4 pt-[12vh] backdrop-blur-[3px] dark:bg-black/55"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg overflow-hidden rounded-2xl border border-[#2B3346] bg-[#141821] shadow-2xl"
+        className="animate-modal-enter w-full max-w-lg overflow-hidden rounded-2xl border border-[#393E46]/12 bg-white shadow-[0_24px_60px_rgba(57,62,70,0.18),0_4px_14px_rgba(57,62,70,0.08)] dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:shadow-[0_28px_70px_rgba(0,0,0,0.62)]"
       >
-        <div className="flex items-center gap-2.5 border-b border-[#222836] px-4 py-3">
-          <Search className="h-4 w-4 text-[#7D8697]" />
+        <div className="flex items-center gap-2.5 border-b border-[#EEEEEE] px-4 py-3.5 dark:border-[#393E46]">
+          <Search className="h-4 w-4 text-[#929AAB]" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Jump to skill node or run command..."
-            className="w-full bg-transparent text-[14px] text-[#ECEFF4] placeholder-[#687285] focus:outline-none"
+            className="w-full bg-transparent text-[14px] text-[#393E46] placeholder-[#929AAB] focus:outline-none dark:text-[#F7F7F7]"
           />
-          <kbd className="font-mono-tabular rounded border border-[#2B3244] bg-[#0E1117] px-1.5 py-0.5 text-[10px] text-[#7D8697]">
+          <kbd className="font-mono-tabular rounded-md border border-[#393E46]/12 bg-[#EEEEEE] px-1.5 py-0.5 text-[10px] font-medium text-[#929AAB] dark:border-[#F7F7F7]/12 dark:bg-[#22252A]">
             Esc
           </kbd>
         </div>
@@ -68,20 +67,24 @@ export function CommandMenu({ onExportJson }: CommandMenuProps) {
         <div className="max-h-[60vh] overflow-y-auto p-2">
           {!query.trim() && (
             <div className="mb-2">
-              <div className="px-2.5 py-1 text-[11px] font-medium text-[#6D7688]">Actions</div>
+              <div className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#929AAB]">
+                Actions
+              </div>
               <button
                 type="button"
                 onClick={() => {
                   setActiveView("canvas");
                   close();
                 }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] text-[#D8DEE9] hover:bg-[#1E2432]"
+                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[13px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
               >
-                <span className="inline-flex items-center gap-2">
-                  <Compass className="h-4 w-4 text-[#60A5FA]" />
+                <span className="inline-flex items-center gap-2.5">
+                  <Compass className="h-4 w-4 text-[#929AAB]" />
                   Switch to Skill Trail canvas
                 </span>
-                <kbd className="font-mono-tabular text-[11px] text-[#6D7688]">1</kbd>
+                <kbd className="font-mono-tabular rounded bg-[#F7F7F7] px-1.5 py-0.5 text-[10.5px] text-[#929AAB] dark:bg-[#22252A]">
+                  1
+                </kbd>
               </button>
 
               <button
@@ -90,28 +93,15 @@ export function CommandMenu({ onExportJson }: CommandMenuProps) {
                   setActiveView("quests");
                   close();
                 }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] text-[#D8DEE9] hover:bg-[#1E2432]"
+                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[13px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
               >
-                <span className="inline-flex items-center gap-2">
-                  <ListChecks className="h-4 w-4 text-[#FBBF24]" />
+                <span className="inline-flex items-center gap-2.5">
+                  <ListChecks className="h-4 w-4 text-[#929AAB]" />
                   Switch to Active Quests
                 </span>
-                <kbd className="font-mono-tabular text-[11px] text-[#6D7688]">2</kbd>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  void runAutoLayout();
-                  close();
-                }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] text-[#D8DEE9] hover:bg-[#1E2432]"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-[#10B981]" />
-                  Tidy trail layout (ELK layered)
-                </span>
-                <kbd className="font-mono-tabular text-[11px] text-[#6D7688]">L</kbd>
+                <kbd className="font-mono-tabular rounded bg-[#F7F7F7] px-1.5 py-0.5 text-[10.5px] text-[#929AAB] dark:bg-[#22252A]">
+                  2
+                </kbd>
               </button>
 
               <button
@@ -120,10 +110,10 @@ export function CommandMenu({ onExportJson }: CommandMenuProps) {
                   close();
                   setLauncherOpen(true);
                 }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] text-[#D8DEE9] hover:bg-[#1E2432]"
+                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[13px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
               >
-                <span className="inline-flex items-center gap-2">
-                  <FolderPlus className="h-4 w-4 text-[#9BA4B5]" />
+                <span className="inline-flex items-center gap-2.5">
+                  <FolderPlus className="h-4 w-4 text-[#929AAB]" />
                   New trail from template or JSON
                 </span>
               </button>
@@ -134,10 +124,10 @@ export function CommandMenu({ onExportJson }: CommandMenuProps) {
                   onExportJson();
                   close();
                 }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] text-[#D8DEE9] hover:bg-[#1E2432]"
+                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[13px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
               >
-                <span className="inline-flex items-center gap-2">
-                  <Download className="h-4 w-4 text-[#9BA4B5]" />
+                <span className="inline-flex items-center gap-2.5">
+                  <Download className="h-4 w-4 text-[#929AAB]" />
                   Export portable .aptrail.json
                 </span>
               </button>
@@ -145,11 +135,11 @@ export function CommandMenu({ onExportJson }: CommandMenuProps) {
           )}
 
           <div>
-            <div className="px-2.5 py-1 text-[11px] font-medium text-[#6D7688]">
+            <div className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#929AAB]">
               Trail milestones
             </div>
             {matchingNodes.length === 0 ? (
-              <p className="px-2.5 py-4 text-[13px] text-[#6D7688]">
+              <p className="px-2.5 py-4 text-[13px] text-[#929AAB]">
                 No milestones match &ldquo;{query}&rdquo;.
               </p>
             ) : (
@@ -163,10 +153,10 @@ export function CommandMenu({ onExportJson }: CommandMenuProps) {
                       requestLocateOnCanvas(n.id);
                       close();
                     }}
-                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[13px] text-[#ECEFF4] hover:bg-[#1E2432]"
+                    className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
                   >
                     <span className="truncate">{n.title}</span>
-                    <span className="font-mono-tabular ml-2 shrink-0 text-[11px] text-[#7D8697]">
+                    <span className="font-mono-tabular ml-2 shrink-0 text-[11px] font-normal text-[#929AAB]">
                       {st.replace("_", " ")}
                     </span>
                   </button>

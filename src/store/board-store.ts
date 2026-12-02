@@ -12,6 +12,7 @@ import type {
   TrailNode,
 } from "@/core/dag/types";
 import { evaluateGraph } from "@/core/dag/unlock-engine";
+import { parseOutlineToPortableDoc } from "@/core/portable/outline-parser";
 import {
   exportBoardToPortableJson,
   sanitizeAndInstantiatePortableBoard,
@@ -67,6 +68,11 @@ interface BoardState {
   hydrate: () => Promise<void>;
   switchBoard: (boardId: string) => Promise<void>;
   createBoardFromTemplate: (templateKey: string) => Promise<void>;
+  createBoardFromOutline: (
+    outlineText: string,
+    layoutDirection?: LayoutDirection,
+  ) => Promise<boolean>;
+  createBlankBoard: (title?: string, layoutDirection?: LayoutDirection) => Promise<void>;
   importBoardFromJson: (rawInput: unknown) => Promise<{ prunedCycles: number }>;
   exportActiveBoardJson: (includeProgress?: boolean) => string | null;
   renameActiveBoard: (title: string) => Promise<void>;
@@ -85,7 +91,7 @@ interface BoardState {
     parentNodeId?: string | null;
     metricConfig?: MetricConfig;
   }) => string | null;
-  spawnChildNode: (parentNodeId: string) => string | null;
+  spawnChildNode: (parentNodeId: string, angleRad?: number) => string | null;
   commitNodePositions: (positions: Record<string, { x: number; y: number }>) => void;
   updateNodeFields: (
     nodeId: string,
@@ -95,6 +101,11 @@ interface BoardState {
         | "title"
         | "summary"
         | "notesMd"
+        | "iconName"
+        | "iconImageUrl"
+        | "imageUrl"
+        | "showImageAsNode"
+        | "imageSize"
         | "type"
         | "unlockMode"
         | "unlockThreshold"
@@ -260,6 +271,99 @@ export const useBoardStore = create<BoardState>((set, get) => {
         activeBoard: instantiated.board,
         nodes: instantiated.nodes,
         edges: instantiated.edges,
+        logs: [],
+        evaluation,
+        undoStack: [],
+        redoStack: [],
+      }));
+    },
+
+    createBoardFromOutline: async (outlineText, layoutDirection = "RADIAL") => {
+      const parsed = parseOutlineToPortableDoc(outlineText, layoutDirection);
+      if (!parsed) return false;
+
+      const instantiated = sanitizeAndInstantiatePortableBoard(parsed.document);
+      const coords = await computeAutoLayoutPositions(
+        instantiated.nodes,
+        instantiated.edges,
+        instantiated.board.layoutDirection,
+      );
+      const finalNodes = instantiated.nodes.map((n) => ({
+        ...n,
+        positionX: coords[n.id]?.x ?? n.positionX,
+        positionY: coords[n.id]?.y ?? n.positionY,
+      }));
+
+      await persistFullBoardBundle(instantiated.board, finalNodes, instantiated.edges);
+      const evaluation = evaluateGraph(finalNodes, instantiated.edges);
+      useUiStore.getState().selectNode(null);
+      useUiStore.getState().setNewGoalModalOpen(false);
+      useUiStore.getState().setActiveView("canvas");
+
+      set((s) => ({
+        boards: [instantiated.board, ...s.boards],
+        activeBoard: instantiated.board,
+        nodes: finalNodes,
+        edges: instantiated.edges,
+        logs: [],
+        evaluation,
+        undoStack: [],
+        redoStack: [],
+      }));
+
+      return true;
+    },
+
+    createBlankBoard: async (title, layoutDirection = "RADIAL") => {
+      const trimmedTitle = title?.trim() || "Untitled Goal";
+      const now = new Date().toISOString();
+      const boardId = createUlid();
+      const rootNodeId = createUlid();
+
+      const board: TrailBoard = {
+        id: boardId,
+        title: trimmedTitle,
+        description: "Manually crafted skill trail",
+        icon: "compass",
+        layoutDirection,
+        viewport: { x: 0, y: 0, zoom: 1 },
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      };
+
+      const rootNode: TrailNode = {
+        id: rootNodeId,
+        boardId,
+        type: "root",
+        title: trimmedTitle,
+        summary: "Starting base node — branch or connect skills manually on the canvas.",
+        notesMd: "",
+        positionX: 360,
+        positionY: 160,
+        unlockMode: "ALL",
+        unlockThreshold: 1,
+        manualStatus: "idle",
+        forceUnlocked: false,
+        metricConfig: { kind: "boolean" },
+        resources: [],
+        xpWeight: 15,
+        completedAt: null,
+        updatedAt: now,
+        deletedAt: null,
+      };
+
+      await persistFullBoardBundle(board, [rootNode], []);
+      const evaluation = evaluateGraph([rootNode], []);
+      useUiStore.getState().selectNode(rootNodeId, { openInspector: false });
+      useUiStore.getState().setNewGoalModalOpen(false);
+      useUiStore.getState().setActiveView("canvas");
+
+      set((s) => ({
+        boards: [board, ...s.boards],
+        activeBoard: board,
+        nodes: [rootNode],
+        edges: [],
         logs: [],
         evaluation,
         undoStack: [],
@@ -449,7 +553,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
       return newNode.id;
     },
 
-    spawnChildNode: (parentNodeId) => {
+    spawnChildNode: (parentNodeId, angleRad) => {
       const { activeBoard, nodes, edges } = get();
       if (!activeBoard) return null;
       const parent = nodes.find((n) => n.id === parentNodeId && n.deletedAt === null);
@@ -467,6 +571,19 @@ export const useBoardStore = create<BoardState>((set, get) => {
             Math.ceil(existingChildrenCount / 2) *
             (isHorizontal ? 140 : 195);
 
+      const posX =
+        typeof angleRad === "number"
+          ? Math.round(parent.positionX + Math.cos(angleRad) * 185)
+          : isHorizontal
+            ? parent.positionX + 330
+            : parent.positionX + offsetSpread;
+      const posY =
+        typeof angleRad === "number"
+          ? Math.round(parent.positionY + Math.sin(angleRad) * 185)
+          : isHorizontal
+            ? parent.positionY + offsetSpread
+            : parent.positionY + 175;
+
       const now = new Date().toISOString();
       const childType: NodeType = parent.type === "root" ? "domain" : "skill";
       const childNode: TrailNode = {
@@ -476,8 +593,8 @@ export const useBoardStore = create<BoardState>((set, get) => {
         title: childType === "domain" ? "New Domain" : "Next Skill Step",
         summary: "",
         notesMd: "",
-        positionX: isHorizontal ? parent.positionX + 330 : parent.positionX + offsetSpread,
-        positionY: isHorizontal ? parent.positionY + offsetSpread : parent.positionY + 175,
+        positionX: posX,
+        positionY: posY,
         unlockMode: "ALL",
         unlockThreshold: 1,
         manualStatus: "idle",

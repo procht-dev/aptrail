@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "ignore": [".next/**", "node_modules/**", "coverage/**"]
+    "ignore": [".next/**", "out/**", "src-tauri/**", "node_modules/**", "coverage/**"]
   },
   "formatter": {
     "enabled": true,

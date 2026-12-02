@@ -1,23 +1,29 @@
 @import "@xyflow/react/dist/style.css";
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --surface-canvas: #05070b;
-  --surface-node: #0f131b;
-  --surface-elevated: #141923;
-  --surface-hover: #1c2331;
-  --border-hairline: #232a3a;
-  --border-strong: #333e56;
+  --surface-canvas: #f7f7f7;
+  --surface-panel: #eeeeee;
+  --surface-card: #ffffff;
+  --ink-primary: #393e46;
+  --ink-secondary: #929aab;
+  --border-hairline: rgba(57, 62, 70, 0.11);
+  --border-strong: rgba(57, 62, 70, 0.24);
 
-  --text-primary: #eef2f8;
-  --text-secondary: #949fb1;
-  --text-muted: #566074;
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+}
 
-  --state-available: #60a5fa;
-  --state-progress: #f59e0b;
-  --state-completed: #10b981;
-  --state-mastered: #eab308;
-  --state-danger: #ef4444;
+.dark {
+  --surface-canvas: #22252a;
+  --surface-panel: #2b2f36;
+  --surface-card: #323740;
+  --ink-primary: #f7f7f7;
+  --ink-secondary: #929aab;
+  --border-hairline: rgba(247, 247, 247, 0.1);
+  --border-strong: rgba(247, 247, 247, 0.22);
 }
 
 * {
@@ -30,28 +36,47 @@ body {
   margin: 0;
   padding: 0;
   background-color: var(--surface-canvas);
-  color: var(--text-primary);
-  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  color: var(--ink-primary);
+  font-family: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   overflow: hidden;
 }
 
 .font-mono-tabular {
-  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
 }
 
-/* Transparent React Flow surface so Great Sage animated canvas shines through */
+/* Tactile micro-press feedback for buttons */
+button:not(:disabled) {
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+  transition-duration: 140ms;
+  transition-timing-function: var(--ease-out-quint);
+}
+
+button:not(:disabled):active {
+  transform: scale(0.975);
+}
+
+/* Clean light React Flow canvas */
 .react-flow {
-  background-color: transparent !important;
+  background-color: var(--surface-canvas) !important;
 }
 
 .react-flow__pane {
-  cursor: grab;
+  cursor: default;
 }
 
-.react-flow__pane:active {
-  cursor: grabbing;
+.react-flow__selection {
+  background: rgba(57, 62, 70, 0.08) !important;
+  border: 1.5px solid rgba(57, 62, 70, 0.45) !important;
+  border-radius: 6px;
+}
+
+.dark .react-flow__selection {
+  background: rgba(247, 247, 247, 0.08) !important;
+  border: 1.5px solid rgba(247, 247, 247, 0.45) !important;
 }
 
 .react-flow__node {
@@ -67,42 +92,49 @@ body {
 .react-flow__handle {
   width: 8px;
   height: 8px;
-  background-color: #131823;
-  border: 1.5px solid #4a5878;
-  transition: transform 140ms ease, background-color 140ms ease, border-color 140ms ease, opacity
-    140ms ease;
+  background-color: var(--surface-card);
+  border: 1.5px solid #929aab;
+  box-shadow: 0 1px 3px rgba(57, 62, 70, 0.14);
+  transition: transform 150ms var(--ease-out-quint), background-color 150ms ease,
+    border-color 150ms ease, opacity 150ms ease;
 }
 
 .react-flow__handle:hover {
-  transform: scale(1.45);
-  background-color: #93c5fd;
-  border-color: #ffffff;
+  transform: scale(1.4);
+  background-color: var(--ink-primary);
+  border-color: var(--ink-primary);
 }
 
 .react-flow__attribution {
   background: transparent !important;
-  color: #363e50 !important;
+  color: rgba(146, 154, 171, 0.7) !important;
   font-size: 10px !important;
 }
 
 .react-flow__attribution a {
-  color: #4a556d !important;
+  color: #929aab !important;
 }
 
 .react-flow__minimap {
-  background-color: rgba(12, 15, 22, 0.88) !important;
+  background-color: rgba(255, 255, 255, 0.9) !important;
   border: 1px solid var(--border-hairline) !important;
   border-radius: 12px !important;
+  box-shadow: 0 6px 20px rgba(57, 62, 70, 0.08), 0 1px 3px rgba(57, 62, 70, 0.05) !important;
   backdrop-filter: blur(8px);
   overflow: hidden;
 }
 
-/* Signature Great Sage & Unlock Animations */
+.dark .react-flow__minimap {
+  background-color: rgba(43, 47, 54, 0.92) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42), 0 1px 3px rgba(0, 0, 0, 0.28) !important;
+}
+
+/* Minimalist Architectural Micro-Animations */
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes trail-wire-pulse {
+  @keyframes wire-flow-pulse {
     0% {
-      stroke-dashoffset: 140;
-      opacity: 1;
+      stroke-dashoffset: 120;
+      opacity: 0.9;
     }
     100% {
       stroke-dashoffset: 0;
@@ -110,19 +142,10 @@ body {
     }
   }
 
-  @keyframes sage-reticle-spin {
-    0% {
-      transform: rotate(0deg);
-    }
-    100% {
-      transform: rotate(360deg);
-    }
-  }
-
   @keyframes hud-pop-in {
     0% {
       opacity: 0;
-      transform: translate(-50%, 6px) scale(0.96);
+      transform: translate(-50%, -4px) scale(0.965);
     }
     100% {
       opacity: 1;
@@ -130,21 +153,150 @@ body {
     }
   }
 
-  .animate-wire-pulse {
-    stroke-dasharray: 32 140;
-    animation: trail-wire-pulse 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  @keyframes dropdown-enter {
+    0% {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.975);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
   }
 
-  .animate-sage-reticle {
-    animation: sage-reticle-spin 16s linear infinite;
+  @keyframes view-enter {
+    0% {
+      opacity: 0;
+      transform: translateY(5px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes modal-enter {
+    0% {
+      opacity: 0;
+      transform: translateY(6px) scale(0.975);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes backdrop-fade {
+    0% {
+      opacity: 0;
+    }
+    100% {
+      opacity: 1;
+    }
+  }
+
+  @keyframes drawer-enter-right {
+    0% {
+      opacity: 0;
+      transform: translateX(16px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  @keyframes dock-enter {
+    0% {
+      opacity: 0;
+      transform: translate(-50%, 8px) scale(0.98);
+    }
+    100% {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1);
+    }
+  }
+
+  @keyframes pill-enter {
+    0% {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.98);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes node-unlock-ripple {
+    0% {
+      box-shadow: 0 0 0 0 rgba(57, 62, 70, 0.32);
+    }
+    100% {
+      box-shadow: 0 0 0 18px rgba(57, 62, 70, 0);
+    }
+  }
+
+  @keyframes quest-card-enter {
+    0% {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .animate-wire-pulse {
+    stroke-dasharray: 28 120;
+    animation: wire-flow-pulse 480ms var(--ease-out-quint) forwards;
   }
 
   .animate-hud-pop {
-    animation: hud-pop-in 170ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    transform-origin: top center;
+    animation: hud-pop-in 180ms var(--ease-out-quint) forwards;
+  }
+
+  .animate-dropdown-enter {
+    transform-origin: top left;
+    animation: dropdown-enter 160ms var(--ease-out-quint) forwards;
+  }
+
+  .animate-view-enter {
+    animation: view-enter 220ms var(--ease-out-quint) forwards;
+  }
+
+  .animate-modal-enter {
+    animation: modal-enter 200ms var(--ease-out-quint) forwards;
+  }
+
+  .animate-backdrop-fade {
+    animation: backdrop-fade 150ms ease-out forwards;
+  }
+
+  .animate-drawer-enter {
+    animation: drawer-enter-right 220ms var(--ease-out-quint) forwards;
+  }
+
+  .animate-dock-enter {
+    animation: dock-enter 220ms var(--ease-out-quint) forwards;
+  }
+
+  .animate-pill-enter {
+    animation: pill-enter 180ms var(--ease-out-quint) forwards;
+  }
+
+  .animate-node-unlock {
+    animation: node-unlock-ripple 520ms var(--ease-out-quint) forwards;
+  }
+
+  .animate-quest-enter {
+    animation: quest-card-enter 200ms var(--ease-out-quint) both;
   }
 }
 
-/* Subtle dark scrollbars */
+/* Minimal light scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -155,10 +307,10 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #252c3b;
+  background: rgba(146, 154, 171, 0.45);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #364056;
+  background: rgba(57, 62, 70, 0.45);
 }

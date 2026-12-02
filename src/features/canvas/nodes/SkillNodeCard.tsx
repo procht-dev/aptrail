@@ -2,6 +2,7 @@
 
 import type { ComputedState, LayoutDirection, NodeEvaluation, TrailNode } from "@/core/dag/types";
 import { useBoardStore } from "@/store/board-store";
+import { useUiStore } from "@/store/ui-store";
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
 import {
   ArrowRight,
@@ -15,7 +16,8 @@ import {
   Plus,
   Sparkles,
 } from "lucide-react";
-import { memo } from "react";
+import { memo, useState } from "react";
+import { getNodeIconComponent } from "./node-icons";
 
 export interface UpcomingTrailPreview {
   id: string;
@@ -41,7 +43,7 @@ const CIRCLE_THEMES: Record<
   ComputedState,
   {
     shell: string;
-    activeGlow: string;
+    activeElevation: string;
     ringStroke: string;
     labelText: string;
     badgeClass: string;
@@ -50,53 +52,64 @@ const CIRCLE_THEMES: Record<
   }
 > = {
   locked: {
-    shell: "bg-[#0B0E15]/95 border-dashed border-[#2C3548] text-[#5D677B]",
-    activeGlow: "shadow-[0_0_26px_rgba(148,163,184,0.28)] border-[#64748B]",
-    ringStroke: "#3B4559",
-    labelText: "text-[#7B869B]",
-    badgeClass: "bg-[#171C26] text-[#8590A6] border-[#283142]",
+    shell:
+      "bg-[#EEEEEE] border-dashed border-[#929AAB]/75 text-[#929AAB] shadow-[0_2px_8px_rgba(57,62,70,0.06)] dark:bg-[#2B2F36] dark:border-[#929AAB]/45 dark:shadow-[0_3px_10px_rgba(0,0,0,0.3)]",
+    activeElevation:
+      "shadow-[0_10px_24px_rgba(57,62,70,0.12),0_2px_6px_rgba(57,62,70,0.06)] border-[#929AAB] dark:shadow-[0_12px_28px_rgba(0,0,0,0.45)]",
+    ringStroke: "#929AAB",
+    labelText: "text-[#929AAB]",
+    badgeClass:
+      "bg-[#EEEEEE] text-[#929AAB] border-[#929AAB]/30 dark:bg-[#22252A] dark:border-[#929AAB]/25",
     stateText: "Locked",
-    dotClass: "bg-[#475569]",
+    dotClass: "bg-[#929AAB]",
   },
   available: {
     shell:
-      "bg-[#0F1726]/95 border-solid border-[#60A5FA] text-[#E0F2FE] shadow-[0_0_18px_rgba(96,165,250,0.28)]",
-    activeGlow: "shadow-[0_0_34px_rgba(125,211,252,0.62)] border-[#BAE6FD]",
-    ringStroke: "#60A5FA",
-    labelText: "text-[#EFF6FF]",
-    badgeClass: "bg-[#3B82F6]/15 text-[#93C5FD] border-[#3B82F6]/40",
+      "bg-white border-solid border-[#393E46]/70 text-[#393E46] shadow-[0_4px_14px_rgba(57,62,70,0.10),0_1px_3px_rgba(57,62,70,0.06)] dark:bg-[#323740] dark:border-[#EEEEEE]/60 dark:text-[#F7F7F7] dark:shadow-[0_6px_18px_rgba(0,0,0,0.38),0_1px_4px_rgba(0,0,0,0.28)]",
+    activeElevation:
+      "shadow-[0_12px_28px_rgba(57,62,70,0.18),0_3px_8px_rgba(57,62,70,0.08)] border-[#393E46] dark:border-[#F7F7F7] dark:shadow-[0_14px_32px_rgba(0,0,0,0.52)]",
+    ringStroke: "#929AAB",
+    labelText: "text-[#393E46] dark:text-[#F7F7F7]",
+    badgeClass:
+      "bg-[#F7F7F7] text-[#393E46] border-[#393E46]/20 dark:bg-[#393E46] dark:text-[#F7F7F7] dark:border-[#F7F7F7]/18",
     stateText: "Ready",
-    dotClass: "bg-[#60A5FA]",
+    dotClass: "bg-[#393E46] dark:bg-[#F7F7F7]",
   },
   in_progress: {
     shell:
-      "bg-[#19140C]/95 border-solid border-[#F59E0B] text-[#FEF3C7] shadow-[0_0_18px_rgba(245,158,11,0.26)]",
-    activeGlow: "shadow-[0_0_34px_rgba(251,191,36,0.58)] border-[#FDE68A]",
-    ringStroke: "#F59E0B",
-    labelText: "text-[#FEF3C7]",
-    badgeClass: "bg-[#F59E0B]/15 text-[#FCD34D] border-[#F59E0B]/40",
+      "bg-white border-solid border-[#393E46] text-[#393E46] shadow-[0_5px_16px_rgba(57,62,70,0.12),0_1px_3px_rgba(57,62,70,0.07)] dark:bg-[#323740] dark:border-[#F7F7F7] dark:text-[#F7F7F7] dark:shadow-[0_6px_20px_rgba(0,0,0,0.42)]",
+    activeElevation:
+      "shadow-[0_14px_30px_rgba(57,62,70,0.18),0_3px_8px_rgba(57,62,70,0.08)] border-[#393E46] dark:border-[#F7F7F7] dark:shadow-[0_16px_34px_rgba(0,0,0,0.55)]",
+    ringStroke: "#D97706",
+    labelText: "text-[#393E46] dark:text-[#F7F7F7]",
+    badgeClass:
+      "bg-[#FEF3C7]/70 text-[#92400E] border-[#D97706]/30 dark:bg-[#D97706]/20 dark:text-[#FCD34D] dark:border-[#D97706]/40",
     stateText: "In progress",
-    dotClass: "bg-[#F59E0B]",
+    dotClass: "bg-[#D97706]",
   },
   completed: {
     shell:
-      "bg-[#0B1B16]/95 border-solid border-[#10B981] text-[#6EE7B7] shadow-[0_0_18px_rgba(16,185,129,0.28)]",
-    activeGlow: "shadow-[0_0_34px_rgba(52,211,153,0.6)] border-[#A7F3D0]",
-    ringStroke: "#10B981",
-    labelText: "text-[#D1FAE5]",
-    badgeClass: "bg-[#10B981]/15 text-[#6EE7B7] border-[#10B981]/40",
+      "bg-[#393E46] border-solid border-[#393E46] text-[#F7F7F7] shadow-[0_5px_16px_rgba(57,62,70,0.20),0_2px_4px_rgba(57,62,70,0.10)] dark:bg-[#EEEEEE] dark:border-[#EEEEEE] dark:text-[#22252A] dark:shadow-[0_6px_20px_rgba(0,0,0,0.42)]",
+    activeElevation:
+      "shadow-[0_14px_30px_rgba(57,62,70,0.28),0_3px_8px_rgba(57,62,70,0.14)] border-[#2B2F36] dark:border-white dark:shadow-[0_16px_34px_rgba(0,0,0,0.56)]",
+    ringStroke: "#929AAB",
+    labelText: "text-[#393E46] dark:text-[#F7F7F7]",
+    badgeClass:
+      "bg-[#393E46] text-[#F7F7F7] border-[#393E46] dark:bg-[#EEEEEE] dark:text-[#22252A] dark:border-[#EEEEEE]",
     stateText: "Completed",
-    dotClass: "bg-[#10B981]",
+    dotClass: "bg-[#393E46] dark:bg-[#EEEEEE]",
   },
   mastered: {
     shell:
-      "bg-[#1B170B]/95 border-solid border-[#EAB308] text-[#FEF08A] shadow-[0_0_22px_rgba(234,179,8,0.34)]",
-    activeGlow: "shadow-[0_0_36px_rgba(250,204,21,0.68)] border-[#FEF08A]",
-    ringStroke: "#EAB308",
-    labelText: "text-[#FEF9C3]",
-    badgeClass: "bg-[#EAB308]/15 text-[#FDE047] border-[#EAB308]/45",
+      "bg-[#393E46] border-solid border-[#393E46] text-[#F7F7F7] ring-2 ring-[#929AAB]/60 ring-offset-2 ring-offset-[#F7F7F7] shadow-[0_6px_18px_rgba(57,62,70,0.24),0_2px_5px_rgba(57,62,70,0.12)] dark:bg-[#EEEEEE] dark:border-[#EEEEEE] dark:text-[#22252A] dark:ring-offset-[#22252A] dark:shadow-[0_8px_22px_rgba(0,0,0,0.45)]",
+    activeElevation:
+      "shadow-[0_14px_32px_rgba(57,62,70,0.30),0_3px_8px_rgba(57,62,70,0.15)] ring-[#393E46]/45 dark:ring-[#F7F7F7]/50 dark:shadow-[0_16px_36px_rgba(0,0,0,0.58)]",
+    ringStroke: "#929AAB",
+    labelText: "text-[#393E46] dark:text-[#F7F7F7]",
+    badgeClass:
+      "bg-[#393E46] text-[#F7F7F7] border-[#393E46] dark:bg-[#EEEEEE] dark:text-[#22252A] dark:border-[#EEEEEE]",
     stateText: "Mastered",
-    dotClass: "bg-[#EAB308]",
+    dotClass: "bg-[#393E46] dark:bg-[#EEEEEE]",
   },
 };
 
@@ -120,7 +133,11 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
     isCycleHighlighted,
   } = data;
 
-  const spawnChildNode = useBoardStore((s) => s.spawnChildNode);
+  const updateNodeFields = useBoardStore((s) => s.updateNodeFields);
+  const isEditMode = useUiStore((s) => s.isEditMode);
+  const startPlusDrag = useUiStore((s) => s.startPlusDrag);
+  const [hoverAngle, setHoverAngle] = useState<number>(Math.PI / 2);
+  const [isCursorNear, setIsCursorNear] = useState(false);
 
   const theme = CIRCLE_THEMES[evaluation.computedState];
   const isHorizontal = layoutDirection === "LR";
@@ -132,18 +149,22 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
     evaluation.computedState === "completed" || evaluation.computedState === "mastered";
   const isActiveFocus = selected || isHovered;
 
-  const baseDiameter = getCircleSizePx(trailNode.type);
+  const isImageNode = Boolean(trailNode.imageUrl && trailNode.showImageAsNode);
+  const CustomIcon = getNodeIconComponent(trailNode.iconName);
+  const baseDiameter = isImageNode
+    ? Math.max(48, Math.min(220, trailNode.imageSize ?? 76))
+    : getCircleSizePx(trailNode.type);
   const ringRadius = baseDiameter / 2 + 4;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringDashOffset =
     ringCircumference * (1 - Math.max(0, Math.min(1, evaluation.progressFraction)));
 
   const scaleClass = selected
-    ? "scale-[1.38]"
+    ? "scale-[1.24] -translate-y-0.5"
     : isHovered
-      ? "scale-[1.24]"
+      ? "scale-[1.14] -translate-y-0.5"
       : isUpcomingTarget
-        ? "scale-[1.09]"
+        ? "scale-[1.06]"
         : "scale-100";
 
   const gateLabel =
@@ -155,159 +176,256 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
           : `All ${evaluation.totalPrereqCount} prereqs`
       : null;
 
+  const orbitRadius = baseDiameter / 2 + 14;
+  const plusOffsetX = Math.cos(hoverAngle) * orbitRadius;
+  const plusOffsetY = Math.sin(hoverAngle) * orbitRadius;
+
+  const handleNodeMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isEditMode) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const dx = e.clientX - cx;
+    const dy = e.clientY - cy;
+    if (Math.hypot(dx, dy) > 4) {
+      setHoverAngle(Math.atan2(dy, dx));
+    }
+  };
+
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startSize = baseDiameter;
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = Math.max(ev.clientX - startX, ev.clientY - startY);
+      const nextSize = Math.round(Math.max(48, Math.min(220, startSize + delta * 1.4)));
+      updateNodeFields(trailNode.id, { imageSize: nextSize });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp, { once: true });
+  };
+
   return (
-    <div className="group relative flex h-[84px] w-[84px] items-center justify-center select-none">
+    <div
+      onMouseEnter={() => setIsCursorNear(true)}
+      onMouseLeave={() => setIsCursorNear(false)}
+      onMouseMove={handleNodeMouseMove}
+      className="group relative flex h-[56px] w-[56px] items-center justify-center overflow-visible select-none"
+    >
       {/* Title Floating Above the Circle */}
       <div
-        className={`pointer-events-none absolute bottom-full left-1/2 mb-1.5 w-max max-w-[190px] -translate-x-1/2 text-center transition-all duration-300 ${
-          selected ? "-translate-y-2.5" : isHovered ? "-translate-y-1.5" : ""
+        className={`pointer-events-none absolute bottom-full left-1/2 mb-2 w-max max-w-[190px] -translate-x-1/2 text-center transition-all duration-200 ease-out ${
+          selected ? "-translate-y-2" : isHovered ? "-translate-y-1.5" : ""
         }`}
       >
         <span
-          className={`inline-block rounded-md border px-2 py-0.5 text-[12.5px] leading-tight backdrop-blur-[4px] transition-colors ${
+          className={`inline-block rounded-lg border px-2.5 py-0.5 text-[12px] leading-tight backdrop-blur-[6px] transition-all duration-200 ${
             isActiveFocus
-              ? "border-[#93C5FD]/45 bg-[#090D16]/95 font-semibold text-white shadow-[0_4px_16px_rgba(0,0,0,0.75)]"
+              ? "border-[#393E46]/25 bg-white/96 font-semibold text-[#393E46] shadow-[0_4px_14px_rgba(57,62,70,0.12)] dark:border-[#F7F7F7]/20 dark:bg-[#2B2F36]/96 dark:text-[#F7F7F7] dark:shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
               : isUpcomingTarget
-                ? "border-[#7DD3FC]/35 bg-[#0A101B]/90 font-medium text-[#E0F2FE]"
-                : `border-white/[0.06] bg-[#06080E]/82 font-medium ${theme.labelText}`
+                ? "border-[#393E46]/18 bg-white/92 font-medium text-[#393E46] shadow-[0_2px_8px_rgba(57,62,70,0.08)] dark:border-[#F7F7F7]/15 dark:bg-[#2B2F36]/92 dark:text-[#F7F7F7]"
+                : `border-[#393E46]/10 bg-[#F7F7F7]/90 font-medium shadow-[0_1px_4px_rgba(57,62,70,0.05)] dark:border-[#F7F7F7]/10 dark:bg-[#22252A]/90 ${theme.labelText}`
           }`}
         >
           {trailNode.title}
         </span>
       </div>
 
-      {/* Input Handle on Circle Perimeter */}
-      {trailNode.type !== "root" && (
-        <Handle
-          type="target"
-          position={targetPosition}
-          id="in"
-          className={isActiveFocus ? "!opacity-100" : "!opacity-55 group-hover:!opacity-100"}
-        />
-      )}
+      {/* Input Handle on Circle Perimeter (always mounted so React Flow edges never fail) */}
+      <Handle
+        type="target"
+        position={targetPosition}
+        id="in"
+        className={
+          isEditMode
+            ? isActiveFocus
+              ? "!opacity-100"
+              : "!opacity-60 group-hover:!opacity-100"
+            : "!opacity-0"
+        }
+      />
 
-      {/* Enlarging Circular Node Core */}
+      {/* Minimalist Node Core (Circle or Resizable Image) with Architectural Shadow */}
       <div
         style={{ width: baseDiameter, height: baseDiameter }}
-        className={`relative flex items-center justify-center rounded-full border-[2px] transition-all duration-300 ease-out ${
-          theme.shell
-        } ${scaleClass} ${isActiveFocus ? theme.activeGlow : ""} ${
-          isUpcomingTarget && !isActiveFocus ? "!border-[#7DD3FC] ring-2 ring-[#7DD3FC]/35" : ""
+        className={`relative flex shrink-0 items-center justify-center border-[1.75px] transition-all duration-200 ease-out ${
+          isImageNode ? "overflow-hidden rounded-2xl" : "rounded-full"
+        } ${theme.shell} ${scaleClass} ${isActiveFocus ? theme.activeElevation : ""} ${
+          isEditMode && !isActiveFocus
+            ? "ring-2 ring-[#393E46]/22 dark:ring-[#F7F7F7]/24"
+            : ""
+        } ${
+          isUpcomingTarget && !isActiveFocus ? "!border-[#393E46] ring-2 ring-[#929AAB]/40" : ""
         } ${isRecentlyUnlocked ? "animate-node-unlock" : ""} ${
-          isCycleHighlighted ? "!border-red-500 ring-4 ring-red-500/45" : ""
+          isCycleHighlighted ? "!border-red-500 ring-4 ring-red-500/25" : ""
         }`}
       >
-        {/* Great Sage Orbiting Geometric Reticle when Selected or Hovered */}
-        {isActiveFocus && (
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 100 100"
-            className="animate-sage-reticle pointer-events-none absolute -inset-3 h-[calc(100%+24px)] w-[calc(100%+24px)]"
-          >
-            <circle
-              cx="50"
-              cy="50"
-              r="46"
-              fill="none"
-              stroke="rgba(224, 242, 254, 0.55)"
-              strokeWidth="1"
-              strokeDasharray="6 5"
+        {isImageNode && trailNode.imageUrl ? (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={trailNode.imageUrl}
+              alt={trailNode.title}
+              draggable={false}
+              className={`h-full w-full object-cover ${isLocked ? "opacity-45 grayscale" : ""}`}
             />
-            <polygon
-              points="50,3 91,26 91,74 50,97 9,74 9,26"
-              fill="none"
-              stroke="rgba(147, 197, 253, 0.28)"
-              strokeWidth="0.8"
-            />
-          </svg>
-        )}
-
-        {/* Radial Progress Arc around the Circle */}
-        {trailNode.metricConfig.kind !== "boolean" && evaluation.progressFraction > 0 && (
-          <svg
-            aria-hidden="true"
-            width={baseDiameter + 12}
-            height={baseDiameter + 12}
-            className="pointer-events-none absolute -rotate-90"
-          >
-            <circle
-              cx={(baseDiameter + 12) / 2}
-              cy={(baseDiameter + 12) / 2}
-              r={ringRadius}
-              fill="none"
-              stroke="rgba(255,255,255,0.08)"
-              strokeWidth="2.2"
-            />
-            <circle
-              cx={(baseDiameter + 12) / 2}
-              cy={(baseDiameter + 12) / 2}
-              r={ringRadius}
-              fill="none"
-              stroke={theme.ringStroke}
-              strokeWidth="2.4"
-              strokeLinecap="round"
-              strokeDasharray={ringCircumference}
-              strokeDashoffset={ringDashOffset}
-            />
-          </svg>
-        )}
-
-        {/* Inner Glyph */}
-        {isLocked ? (
-          <Lock className="h-4 w-4 opacity-80" />
-        ) : evaluation.computedState === "mastered" ? (
-          <Crown className="h-5 w-5 stroke-[2.2]" />
-        ) : isDone ? (
-          <Check className="h-5 w-5 stroke-[2.8]" />
-        ) : evaluation.computedState === "in_progress" &&
-          trailNode.metricConfig.kind !== "boolean" ? (
-          <span className="font-mono-tabular text-[11px] font-bold tracking-tight">
-            {Math.round(evaluation.progressFraction * 100)}%
-          </span>
-        ) : trailNode.type === "root" ? (
-          <Compass className="h-5 w-5" />
-        ) : trailNode.type === "domain" ? (
-          <Layers className="h-4 w-4" />
-        ) : trailNode.type === "milestone" ? (
-          <Diamond className="h-4 w-4" />
+            {isDone && (
+              <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#393E46] text-[#F7F7F7] shadow-sm dark:bg-[#EEEEEE] dark:text-[#22252A]">
+                <Check className="h-3 w-3 stroke-[2.8]" />
+              </span>
+            )}
+            {isEditMode && (
+              <button
+                type="button"
+                onPointerDown={handleResizePointerDown}
+                title="Drag to resize image"
+                className="nodrag nopan absolute bottom-1 right-1 h-3.5 w-3.5 cursor-nwse-resize rounded-sm border border-[#393E46]/30 bg-white/90 shadow-xs hover:bg-[#393E46] dark:border-[#F7F7F7]/30 dark:bg-[#2B2F36]/90 dark:hover:bg-[#EEEEEE]"
+              />
+            )}
+          </>
         ) : (
-          <span
-            className={`h-2.5 w-2.5 rounded-full ${
-              evaluation.computedState === "in_progress" ? "bg-[#FBBF24]" : "bg-[#93C5FD]"
-            } shadow-[0_0_10px_currentColor]`}
-          />
+          <>
+            {/* Radial Progress Arc around the Circle */}
+            {trailNode.metricConfig.kind !== "boolean" && evaluation.progressFraction > 0 && (
+              <svg
+                aria-hidden="true"
+                width={baseDiameter + 12}
+                height={baseDiameter + 12}
+                className="pointer-events-none absolute -rotate-90"
+              >
+                <circle
+                  cx={(baseDiameter + 12) / 2}
+                  cy={(baseDiameter + 12) / 2}
+                  r={ringRadius}
+                  fill="none"
+                  stroke="rgba(146, 154, 171, 0.22)"
+                  strokeWidth="2.2"
+                />
+                <circle
+                  cx={(baseDiameter + 12) / 2}
+                  cy={(baseDiameter + 12) / 2}
+                  r={ringRadius}
+                  fill="none"
+                  stroke={theme.ringStroke}
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringDashOffset}
+                  style={{ transition: "stroke-dashoffset 280ms cubic-bezier(0.22, 1, 0.36, 1)" }}
+                />
+              </svg>
+            )}
+
+            {/* Inner Glyph or Circular Padded Custom Icon Image */}
+            {trailNode.iconImageUrl ? (
+              <div className="relative h-full w-full p-1.5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={trailNode.iconImageUrl}
+                  alt={trailNode.title}
+                  draggable={false}
+                  className={`h-full w-full rounded-full object-cover ${
+                    isLocked ? "opacity-45 grayscale" : ""
+                  }`}
+                />
+                {isDone && (
+                  <span className="absolute -right-0.5 -top-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#393E46] text-[#F7F7F7] shadow-sm dark:bg-[#EEEEEE] dark:text-[#22252A]">
+                    <Check className="h-2.5 w-2.5 stroke-[3]" />
+                  </span>
+                )}
+              </div>
+            ) : isLocked ? (
+              <Lock className="h-4 w-4 opacity-85" />
+            ) : evaluation.computedState === "mastered" ? (
+              <Crown className="h-5 w-5 stroke-[2.1]" />
+            ) : isDone ? (
+              <Check className="h-5 w-5 stroke-[2.6]" />
+            ) : evaluation.computedState === "in_progress" &&
+              trailNode.metricConfig.kind !== "boolean" ? (
+              <span className="font-mono-tabular text-[11px] font-semibold tracking-tight">
+                {Math.round(evaluation.progressFraction * 100)}%
+              </span>
+            ) : CustomIcon ? (
+              <CustomIcon className="h-4.5 w-4.5 stroke-[1.9]" />
+            ) : trailNode.type === "root" ? (
+              <Compass className="h-5 w-5 stroke-[1.9]" />
+            ) : trailNode.type === "domain" ? (
+              <Layers className="h-4 w-4 stroke-[1.9]" />
+            ) : trailNode.type === "milestone" ? (
+              <Diamond className="h-4 w-4 stroke-[1.9]" />
+            ) : (
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  evaluation.computedState === "in_progress"
+                    ? "bg-[#D97706]"
+                    : "bg-[#393E46] dark:bg-[#F7F7F7]"
+                }`}
+              />
+            )}
+          </>
         )}
       </div>
 
-      {/* Outgoing Handle + Quick Child Branch (+) Button */}
+      {/* Outgoing Handle + Quick Child Branch (+) Button (Edit mode only) */}
       <Handle
         type="source"
         position={sourcePosition}
         id="out"
-        className={isActiveFocus ? "!opacity-100" : "!opacity-55 group-hover:!opacity-100"}
+        className={
+          isEditMode
+            ? isActiveFocus
+              ? "!opacity-100"
+              : "!opacity-60 group-hover:!opacity-100"
+            : "!opacity-0"
+        }
       />
 
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          spawnChildNode(trailNode.id);
-        }}
-        title="Branch child skill (C)"
-        className={`absolute z-20 flex h-5 w-5 items-center justify-center rounded-full border border-[#3B4863] bg-[#131824] text-[#93C5FD] opacity-0 shadow-md transition-all hover:scale-115 hover:border-white hover:bg-[#1E273B] hover:text-white group-hover:opacity-100 ${
-          selected ? "opacity-100" : ""
-        } ${
-          isHorizontal
-            ? "-right-3 top-1/2 -translate-y-1/2 translate-x-2"
-            : "-bottom-3 left-1/2 -translate-x-1/2 translate-y-2"
-        }`}
-      >
-        <Plus className="h-3 w-3" />
-      </button>
+      {isEditMode && isCursorNear && (
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            e.stopPropagation();
+            startPlusDrag({
+              sourceNodeId: trailNode.id,
+              angleRad: hoverAngle,
+              startClientX: e.clientX,
+              startClientY: e.clientY,
+            });
+          }}
+          title="Click to branch child skill, or hold & drag to connect to another node"
+          style={{
+            left: "50%",
+            top: "50%",
+            transform: `translate(calc(-50% + ${plusOffsetX.toFixed(1)}px), calc(-50% + ${plusOffsetY.toFixed(1)}px))`,
+          }}
+          className="nodrag nopan absolute z-20 flex h-5.5 w-5.5 items-center justify-center rounded-full border border-[#393E46]/25 bg-white text-[#393E46] shadow-[0_3px_10px_rgba(57,62,70,0.18)] transition-[opacity,background-color,color,border-color] duration-150 hover:border-[#393E46] hover:bg-[#393E46] hover:text-[#F7F7F7] dark:border-[#F7F7F7]/25 dark:bg-[#2B2F36] dark:text-[#F7F7F7] dark:hover:border-[#EEEEEE] dark:hover:bg-[#EEEEEE] dark:hover:text-[#22252A]"
+        >
+          <Plus className="h-3 w-3" />
+        </button>
+      )}
 
-      {/* Great Sage Hover HUD Popover: Node Details + Upcoming Trails */}
+      {/* Minimalist Hover HUD Popover: Node Details + Reference Image + Upcoming Trails */}
       {isHovered && (
-        <div className="animate-hud-pop pointer-events-none absolute left-1/2 top-full z-50 mt-5 w-[272px] rounded-xl border border-[#3B4A68]/80 bg-[#0A0E17]/95 p-3.5 text-left shadow-[0_18px_45px_rgba(0,0,0,0.85)] backdrop-blur-md">
+        <div className="animate-hud-pop pointer-events-none absolute left-1/2 top-full z-50 mt-4 w-[276px] rounded-2xl border border-[#393E46]/12 bg-white/96 p-3.5 text-left shadow-[0_16px_40px_rgba(57,62,70,0.14),0_2px_8px_rgba(57,62,70,0.06)] backdrop-blur-md dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36]/96 dark:shadow-[0_18px_46px_rgba(0,0,0,0.55)]">
+          {trailNode.imageUrl && !trailNode.showImageAsNode && (
+            <div className="mb-2.5 overflow-hidden rounded-xl border border-[#393E46]/10 bg-[#F7F7F7] dark:border-[#F7F7F7]/10 dark:bg-[#22252A]">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={trailNode.imageUrl}
+                alt={trailNode.title}
+                className="max-h-36 w-full object-cover"
+              />
+            </div>
+          )}
+
           {/* Top State & Gate Row */}
           <div className="flex items-center justify-between gap-2">
             <span
@@ -318,58 +436,60 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
             </span>
 
             {evaluation.progressLabel ? (
-              <span className="font-mono-tabular text-[11px] font-medium text-[#E2E8F0]">
+              <span className="font-mono-tabular text-[11px] font-medium text-[#393E46] dark:text-[#F7F7F7]">
                 {evaluation.progressLabel}
               </span>
             ) : gateLabel ? (
-              <span className="font-mono-tabular text-[10.5px] text-[#8E96A4]">{gateLabel}</span>
+              <span className="font-mono-tabular text-[10.5px] text-[#929AAB]">{gateLabel}</span>
             ) : (
-              <span className="text-[10.5px] capitalize text-[#6D7688]">{trailNode.type}</span>
+              <span className="text-[10.5px] capitalize text-[#929AAB]">{trailNode.type}</span>
             )}
           </div>
 
-          <h4 className="mt-2 text-[13.5px] font-semibold leading-snug text-white">
+          <h4 className="mt-2 text-[13.5px] font-semibold leading-snug text-[#393E46] dark:text-[#F7F7F7]">
             {trailNode.title}
           </h4>
 
           {trailNode.summary ? (
-            <p className="mt-1 text-[12px] leading-relaxed text-[#94A3B8]">{trailNode.summary}</p>
+            <p className="mt-1 text-[12px] leading-relaxed text-[#646B77] dark:text-[#C5CBD6]">
+              {trailNode.summary}
+            </p>
           ) : trailNode.notesMd ? (
-            <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-[#94A3B8]">
+            <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-[#646B77] dark:text-[#C5CBD6]">
               {trailNode.notesMd}
             </p>
           ) : null}
 
           {evaluation.isPausedWithProgress && (
-            <div className="mt-2 flex items-center gap-1.5 rounded-md bg-[#F59E0B]/10 px-2 py-1 text-[11px] text-[#FBBF24]">
+            <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-[#FEF3C7]/70 px-2 py-1 text-[11px] text-[#92400E] dark:bg-[#D97706]/20 dark:text-[#FCD34D]">
               <PauseCircle className="h-3.5 w-3.5 shrink-0" />
               <span>Paused — logged progress is preserved</span>
             </div>
           )}
 
           {isLocked && evaluation.totalPrereqCount > 0 && (
-            <div className="font-mono-tabular mt-2 text-[11px] text-[#7B869B]">
+            <div className="font-mono-tabular mt-2 text-[11px] text-[#929AAB]">
               Prerequisites met: {evaluation.satisfiedPrereqCount} /{" "}
               {evaluation.requiredPrereqCount}
             </div>
           )}
 
           {/* Upcoming Trails / Next Paths Section */}
-          <div className="mt-3 border-t border-[#1E2638] pt-2.5">
-            <div className="flex items-center justify-between text-[10.5px] font-medium text-[#7DD3FC]">
+          <div className="mt-3 border-t border-[#EEEEEE] pt-2.5 dark:border-[#393E46]">
+            <div className="flex items-center justify-between text-[10.5px] font-medium text-[#393E46] dark:text-[#F7F7F7]">
               <span className="inline-flex items-center gap-1">
-                <Sparkles className="h-3 w-3" />
-                Upcoming trails
+                <Sparkles className="h-3 w-3 text-[#929AAB]" />
+                Upcoming paths
               </span>
               {totalDownstreamCount > 0 && (
-                <span className="font-mono-tabular text-[#64748B]">
+                <span className="font-mono-tabular text-[#929AAB]">
                   {totalDownstreamCount} downstream
                 </span>
               )}
             </div>
 
             {upcomingTrails.length === 0 ? (
-              <p className="mt-1 text-[11.5px] text-[#64748B]">
+              <p className="mt-1 text-[11.5px] text-[#929AAB]">
                 Apex milestone — completes this branch.
               </p>
             ) : (
@@ -379,10 +499,10 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
                   return (
                     <li
                       key={next.id}
-                      className="flex items-center justify-between gap-2 text-[11.5px] text-[#D8E2F0]"
+                      className="flex items-center justify-between gap-2 text-[11.5px] text-[#393E46] dark:text-[#EEEEEE]"
                     >
                       <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-                        <ArrowRight className="h-3 w-3 shrink-0 text-[#60A5FA]" />
+                        <ArrowRight className="h-3 w-3 shrink-0 text-[#929AAB]" />
                         <span className="truncate">{next.title}</span>
                       </span>
                       <span className={`h-2 w-2 shrink-0 rounded-full ${nextDot}`} />
@@ -390,7 +510,7 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
                   );
                 })}
                 {upcomingTrails.length > 4 && (
-                  <li className="font-mono-tabular text-[10.5px] text-[#64748B]">
+                  <li className="font-mono-tabular text-[10.5px] text-[#929AAB]">
                     +{upcomingTrails.length - 4} more direct paths
                   </li>
                 )}

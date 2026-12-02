@@ -1,16 +1,23 @@
 "use client";
 
+import type { LayoutDirection } from "@/core/dag/types";
 import { useBoardStore } from "@/store/board-store";
 import { useUiStore } from "@/store/ui-store";
 import {
   ArrowDownUp,
   ArrowLeftRight,
   Crosshair,
+  Eye,
   GitBranchPlus,
+  Magnet,
   Maximize2,
+  Moon,
+  MousePointerClick,
+  Orbit,
+  Pencil,
   Plus,
   Redo2,
-  Sparkles,
+  Sun,
   Undo2,
 } from "lucide-react";
 
@@ -18,8 +25,21 @@ interface CanvasDockProps {
   onFitView: () => void;
 }
 
+const NEXT_DIRECTION: Record<LayoutDirection, LayoutDirection> = {
+  RADIAL: "TB",
+  TB: "LR",
+  LR: "RADIAL",
+};
+
+const DIRECTION_LABELS: Record<LayoutDirection, string> = {
+  RADIAL: "Outward Radial",
+  TB: "Top-to-Bottom",
+  LR: "Left-to-Right",
+};
+
 export function CanvasDock({ onFitView }: CanvasDockProps) {
   const activeBoard = useBoardStore((s) => s.activeBoard);
+  const addStandaloneNode = useBoardStore((s) => s.addStandaloneNode);
   const spawnChildNode = useBoardStore((s) => s.spawnChildNode);
   const runAutoLayout = useBoardStore((s) => s.runAutoLayout);
   const undo = useBoardStore((s) => s.undo);
@@ -28,87 +48,151 @@ export function CanvasDock({ onFitView }: CanvasDockProps) {
   const canRedo = useBoardStore((s) => s.redoStack.length > 0);
 
   const selectedNodeId = useUiStore((s) => s.selectedNodeId);
-  const setAddSkillModalOpen = useUiStore((s) => s.setAddSkillModalOpen);
+  const isEditMode = useUiStore((s) => s.isEditMode);
+  const toggleEditMode = useUiStore((s) => s.toggleEditMode);
+  const snapToGrid = useUiStore((s) => s.snapToGrid);
+  const toggleSnapToGrid = useUiStore((s) => s.toggleSnapToGrid);
+  const theme = useUiStore((s) => s.theme);
+  const toggleTheme = useUiStore((s) => s.toggleTheme);
+  const doubleClickToProgress = useUiStore((s) => s.doubleClickToProgress);
+  const toggleDoubleClickToProgress = useUiStore((s) => s.toggleDoubleClickToProgress);
   const autoCenterOnHover = useUiStore((s) => s.autoCenterOnHover);
   const toggleAutoCenterOnHover = useUiStore((s) => s.toggleAutoCenterOnHover);
+  const requestLocateOnCanvas = useUiStore((s) => s.requestLocateOnCanvas);
 
-  const layoutDirection = activeBoard?.layoutDirection ?? "TB";
-
-  const handleTidy = async () => {
-    await runAutoLayout();
-    requestAnimationFrame(() => onFitView());
-  };
+  const layoutDirection: LayoutDirection = activeBoard?.layoutDirection ?? "RADIAL";
 
   const handleToggleDirection = async () => {
-    const nextDir = layoutDirection === "TB" ? "LR" : "TB";
+    const nextDir = NEXT_DIRECTION[layoutDirection] ?? "RADIAL";
     await runAutoLayout(nextDir);
     requestAnimationFrame(() => onFitView());
   };
 
   return (
-    <div className="pointer-events-auto absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-[#2B354B] bg-[#0C1018]/90 px-2 py-1.5 shadow-[0_14px_40px_rgba(0,0,0,0.75)] backdrop-blur-md">
+    <div className="animate-dock-enter pointer-events-auto absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-[#393E46]/12 bg-white/92 px-2 py-1.5 shadow-[0_10px_30px_rgba(57,62,70,0.10),0_2px_6px_rgba(57,62,70,0.05)] backdrop-blur-md dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]/92 dark:shadow-[0_14px_38px_rgba(0,0,0,0.48),0_2px_8px_rgba(0,0,0,0.3)]">
+      {/* View / Edit Mode Toggle */}
       <button
         type="button"
-        onClick={() => setAddSkillModalOpen(true)}
-        className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium text-[#ECEFF4] transition-colors hover:bg-[#1B2333]"
-        title="Add a new skill milestone"
+        onClick={toggleEditMode}
+        title={
+          isEditMode
+            ? "Switch to View-only mode"
+            : "Enable Edit mode (add/connect/edit nodes)"
+        }
+        className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] font-medium ${
+          isEditMode
+            ? "bg-[#393E46] text-[#F7F7F7] shadow-sm dark:bg-[#EEEEEE] dark:text-[#22252A]"
+            : "bg-[#EEEEEE] text-[#393E46] hover:bg-[#E4E4E4] dark:bg-[#22252A] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
+        }`}
       >
-        <Plus className="h-3.5 w-3.5 text-[#60A5FA]" />
-        <span>Add skill</span>
+        {isEditMode ? (
+          <>
+            <Pencil className="h-3.5 w-3.5" />
+            <span>Editing</span>
+          </>
+        ) : (
+          <>
+            <Eye className="h-3.5 w-3.5 text-[#929AAB]" />
+            <span>Viewing</span>
+          </>
+        )}
       </button>
 
-      <button
-        type="button"
-        disabled={!selectedNodeId}
-        onClick={() => {
-          if (selectedNodeId) spawnChildNode(selectedNodeId);
-        }}
-        className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] text-[#C8D0DF] transition-colors hover:bg-[#1B2333] disabled:cursor-not-allowed disabled:opacity-40"
-        title="Branch child skill from viewed node (C)"
-      >
-        <GitBranchPlus className="h-3.5 w-3.5" />
-        <span className="hidden sm:inline">Branch</span>
-        <kbd className="font-mono-tabular hidden rounded border border-[#2C3548] bg-[#090C12] px-1 text-[10px] text-[#7D8697] sm:inline">
-          C
-        </kbd>
-      </button>
+      <div className="mx-1 h-4 w-[1px] bg-[#393E46]/12 dark:bg-[#F7F7F7]/12" />
 
-      <div className="mx-1 h-4 w-[1px] bg-[#242D40]" />
+      {isEditMode ? (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              const id = addStandaloneNode({ title: "New node" });
+              if (id) requestLocateOnCanvas(id, true);
+            }}
+            className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
+            title="Add a standalone node on the canvas"
+          >
+            <Plus className="h-3.5 w-3.5 text-[#929AAB]" />
+            <span>Node</span>
+          </button>
 
-      <button
-        type="button"
-        onClick={handleTidy}
-        className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] text-[#C8D0DF] transition-colors hover:bg-[#1B2333]"
-        title="Auto-arrange trail layout (L)"
-      >
-        <Sparkles className="h-3.5 w-3.5 text-[#93C5FD]" />
-        <span>Tidy</span>
-        <kbd className="font-mono-tabular hidden rounded border border-[#2C3548] bg-[#090C12] px-1 text-[10px] text-[#7D8697] sm:inline">
-          L
-        </kbd>
-      </button>
+          <button
+            type="button"
+            disabled={!selectedNodeId}
+            onClick={() => {
+              if (selectedNodeId) {
+                const childId = spawnChildNode(selectedNodeId);
+                if (childId) requestLocateOnCanvas(childId, true);
+              }
+            }}
+            className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] font-medium text-[#393E46] hover:bg-[#EEEEEE] disabled:cursor-not-allowed disabled:opacity-40 dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
+            title="Branch child node from selected node (C)"
+          >
+            <GitBranchPlus className="h-3.5 w-3.5 text-[#929AAB]" />
+            <span className="hidden sm:inline">Branch</span>
+            <kbd className="font-mono-tabular hidden rounded border border-[#393E46]/12 bg-[#F7F7F7] px-1 text-[10px] text-[#929AAB] dark:border-[#F7F7F7]/12 dark:bg-[#22252A] sm:inline">
+              C
+            </kbd>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleSnapToGrid}
+            className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] font-medium ${
+              snapToGrid
+                ? "bg-[#EEEEEE] text-[#393E46] dark:bg-[#393E46] dark:text-[#F7F7F7]"
+                : "text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
+            }`}
+            title="Snap nodes to the background grid while dragging"
+          >
+            <Magnet className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Snap</span>
+          </button>
+
+          <div className="mx-1 h-4 w-[1px] bg-[#393E46]/12 dark:bg-[#F7F7F7]/12" />
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            onClick={toggleDoubleClickToProgress}
+            className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] font-medium ${
+              doubleClickToProgress
+                ? "bg-[#EEEEEE] text-[#393E46] dark:bg-[#393E46] dark:text-[#F7F7F7]"
+                : "text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
+            }`}
+            title="Double-click a node to mark complete or +1 counter"
+          >
+            <MousePointerClick className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">2×Click complete</span>
+          </button>
+
+          <div className="mx-1 h-4 w-[1px] bg-[#393E46]/12 dark:bg-[#F7F7F7]/12" />
+        </>
+      )}
 
       <button
         type="button"
         onClick={handleToggleDirection}
-        className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] text-[#9BA4B5] transition-colors hover:bg-[#1B2333] hover:text-[#ECEFF4]"
-        title={`Switch flow direction (currently ${layoutDirection === "TB" ? "Top-to-Bottom" : "Left-to-Right"})`}
+        className="flex items-center gap-1 rounded-xl px-2 py-1.5 text-[12px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
+        title={`Switch flow direction (currently ${DIRECTION_LABELS[layoutDirection]})`}
       >
-        {layoutDirection === "TB" ? (
-          <ArrowDownUp className="h-3.5 w-3.5" />
+        {layoutDirection === "RADIAL" ? (
+          <Orbit className="h-3.5 w-3.5 text-[#393E46] dark:text-[#F7F7F7]" />
+        ) : layoutDirection === "TB" ? (
+          <ArrowDownUp className="h-3.5 w-3.5 text-[#929AAB]" />
         ) : (
-          <ArrowLeftRight className="h-3.5 w-3.5" />
+          <ArrowLeftRight className="h-3.5 w-3.5 text-[#929AAB]" />
         )}
-        <span className="font-mono-tabular text-[11px]">{layoutDirection}</span>
+        <span className="font-mono-tabular text-[11px] text-[#929AAB]">{layoutDirection}</span>
       </button>
 
       <button
         type="button"
         onClick={toggleAutoCenterOnHover}
-        className={`hidden items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] transition-colors md:flex ${
+        className={`hidden items-center gap-1 rounded-xl px-2.5 py-1.5 text-[12px] font-medium md:flex ${
           autoCenterOnHover
-            ? "bg-[#3B82F6]/15 text-[#93C5FD]"
-            : "text-[#7D8697] hover:bg-[#1B2333] hover:text-[#ECEFF4]"
+            ? "bg-[#EEEEEE] text-[#393E46] dark:bg-[#393E46] dark:text-[#F7F7F7]"
+            : "text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
         }`}
         title="Center node automatically when hovered"
       >
@@ -119,32 +203,51 @@ export function CanvasDock({ onFitView }: CanvasDockProps) {
       <button
         type="button"
         onClick={onFitView}
-        className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] text-[#9BA4B5] transition-colors hover:bg-[#1B2333] hover:text-[#ECEFF4]"
+        className="flex items-center gap-1 rounded-xl px-2 py-1.5 text-[12px] text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
         title="Fit entire trail to view (F)"
       >
         <Maximize2 className="h-3.5 w-3.5" />
       </button>
 
-      <div className="mx-1 h-4 w-[1px] bg-[#242D40]" />
+      {isEditMode && (
+        <>
+          <div className="mx-1 h-4 w-[1px] bg-[#393E46]/12 dark:bg-[#F7F7F7]/12" />
+
+          <button
+            type="button"
+            disabled={!canUndo}
+            onClick={undo}
+            className="rounded-xl p-1.5 text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] disabled:cursor-not-allowed disabled:opacity-35 dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
+            title="Undo (Ctrl+Z)"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            disabled={!canRedo}
+            onClick={redo}
+            className="rounded-xl p-1.5 text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] disabled:cursor-not-allowed disabled:opacity-35 dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
+            title="Redo (Ctrl+Shift+Z)"
+          >
+            <Redo2 className="h-3.5 w-3.5" />
+          </button>
+        </>
+      )}
+
+      <div className="mx-1 h-4 w-[1px] bg-[#393E46]/12 dark:bg-[#F7F7F7]/12" />
 
       <button
         type="button"
-        disabled={!canUndo}
-        onClick={undo}
-        className="rounded-lg p-1.5 text-[#9BA4B5] transition-colors hover:bg-[#1B2333] hover:text-[#ECEFF4] disabled:cursor-not-allowed disabled:opacity-35"
-        title="Undo (Ctrl+Z)"
+        onClick={toggleTheme}
+        className="flex items-center gap-1 rounded-xl px-2 py-1.5 text-[12px] text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
+        title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
       >
-        <Undo2 className="h-3.5 w-3.5" />
-      </button>
-
-      <button
-        type="button"
-        disabled={!canRedo}
-        onClick={redo}
-        className="rounded-lg p-1.5 text-[#9BA4B5] transition-colors hover:bg-[#1B2333] hover:text-[#ECEFF4] disabled:cursor-not-allowed disabled:opacity-35"
-        title="Redo (Ctrl+Shift+Z)"
-      >
-        <Redo2 className="h-3.5 w-3.5" />
+        {theme === "dark" ? (
+          <Sun className="h-3.5 w-3.5 text-[#F7F7F7]" />
+        ) : (
+          <Moon className="h-3.5 w-3.5" />
+        )}
       </button>
     </div>
   );

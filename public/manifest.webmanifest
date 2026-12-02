@@ -4,7 +4,7 @@
   "description": "Local-first node-based goal tracker and playable DAG skill-tree.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0B0D10",
-  "theme_color": "#0B0D10",
+  "background_color": "#F7F7F7",
+  "theme_color": "#F7F7F7",
   "orientation": "any"
 }

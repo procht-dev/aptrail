@@ -4,11 +4,12 @@ import { SkillTreeCanvas } from "@/features/canvas/SkillTreeCanvas";
 import { CommandMenu } from "@/features/command-palette/CommandMenu";
 import { NodeInspector } from "@/features/inspector/NodeInspector";
 import { ActiveQuestsView } from "@/features/quests/ActiveQuestsView";
-import { AddSkillModal } from "@/features/sidebar/AddSkillModal";
+import { NewGoalModal } from "@/features/sidebar/NewGoalModal";
 import { SkillsSidebar } from "@/features/sidebar/SkillsSidebar";
 import { useBoardStore } from "@/store/board-store";
 import { useUiStore } from "@/store/ui-store";
 import { useCallback, useEffect } from "react";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { TrailLauncherModal } from "./TrailLauncherModal";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 
@@ -21,27 +22,31 @@ export function AptrailWorkspace() {
   const exportActiveBoardJson = useBoardStore((s) => s.exportActiveBoardJson);
   const spawnChildNode = useBoardStore((s) => s.spawnChildNode);
   const toggleNodeCompletion = useBoardStore((s) => s.toggleNodeCompletion);
-  const runAutoLayout = useBoardStore((s) => s.runAutoLayout);
   const undo = useBoardStore((s) => s.undo);
   const redo = useBoardStore((s) => s.redo);
 
   const activeView = useUiStore((s) => s.activeView);
   const setActiveView = useUiStore((s) => s.setActiveView);
+  const hydrateTheme = useUiStore((s) => s.hydrateTheme);
   const selectedNodeId = useUiStore((s) => s.selectedNodeId);
   const selectNode = useUiStore((s) => s.selectNode);
   const isInspectorOpen = useUiStore((s) => s.isInspectorOpen);
   const setInspectorOpen = useUiStore((s) => s.setInspectorOpen);
-  const isAddSkillModalOpen = useUiStore((s) => s.isAddSkillModalOpen);
-  const setAddSkillModalOpen = useUiStore((s) => s.setAddSkillModalOpen);
+  const isEditMode = useUiStore((s) => s.isEditMode);
+  const isNewGoalModalOpen = useUiStore((s) => s.isNewGoalModalOpen);
+  const setNewGoalModalOpen = useUiStore((s) => s.setNewGoalModalOpen);
   const isCommandOpen = useUiStore((s) => s.isCommandOpen);
   const setCommandOpen = useUiStore((s) => s.setCommandOpen);
   const isLauncherOpen = useUiStore((s) => s.isLauncherOpen);
   const setLauncherOpen = useUiStore((s) => s.setLauncherOpen);
+  const confirmDialog = useUiStore((s) => s.confirmDialog);
+  const closeConfirm = useUiStore((s) => s.closeConfirm);
   const requestLocateOnCanvas = useUiStore((s) => s.requestLocateOnCanvas);
 
   useEffect(() => {
+    hydrateTheme();
     void hydrate();
-  }, [hydrate]);
+  }, [hydrate, hydrateTheme]);
 
   const handleExportJson = useCallback(() => {
     const json = exportActiveBoardJson(true);
@@ -69,12 +74,16 @@ export function AptrailWorkspace() {
       }
 
       if (e.key === "Escape") {
+        if (confirmDialog) {
+          closeConfirm();
+          return;
+        }
         if (isCommandOpen) {
           setCommandOpen(false);
           return;
         }
-        if (isAddSkillModalOpen) {
-          setAddSkillModalOpen(false);
+        if (isNewGoalModalOpen) {
+          setNewGoalModalOpen(false);
           return;
         }
         if (isLauncherOpen) {
@@ -110,19 +119,16 @@ export function AptrailWorkspace() {
       } else if (key === "2") {
         e.preventDefault();
         setActiveView("quests");
-      } else if ((key === "e" || key === "i") && selectedNodeId) {
+      } else if ((key === "e" || key === "i") && selectedNodeId && isEditMode) {
         e.preventDefault();
         setInspectorOpen(!isInspectorOpen);
-      } else if (key === "c" && selectedNodeId) {
+      } else if (key === "c" && selectedNodeId && isEditMode) {
         e.preventDefault();
         const childId = spawnChildNode(selectedNodeId);
         if (childId) requestLocateOnCanvas(childId, true);
       } else if (key === "x" && selectedNodeId) {
         e.preventDefault();
         toggleNodeCompletion(selectedNodeId);
-      } else if (key === "l") {
-        e.preventDefault();
-        void runAutoLayout();
       } else if (
         selectedNodeId &&
         (e.key === "ArrowDown" ||
@@ -176,10 +182,13 @@ export function AptrailWorkspace() {
   }, [
     isCommandOpen,
     setCommandOpen,
-    isAddSkillModalOpen,
-    setAddSkillModalOpen,
+    isEditMode,
+    isNewGoalModalOpen,
+    setNewGoalModalOpen,
     isLauncherOpen,
     setLauncherOpen,
+    confirmDialog,
+    closeConfirm,
     isInspectorOpen,
     setInspectorOpen,
     selectedNodeId,
@@ -187,7 +196,6 @@ export function AptrailWorkspace() {
     setActiveView,
     spawnChildNode,
     toggleNodeCompletion,
-    runAutoLayout,
     undo,
     redo,
     nodes,
@@ -197,25 +205,31 @@ export function AptrailWorkspace() {
 
   if (!isHydrated) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-[#05070B] text-[13.5px] text-[#7D8697]">
-        Initializing Great Sage skill matrix...
+      <div className="flex h-screen w-screen items-center justify-center bg-[#F7F7F7] text-[13.5px] font-medium text-[#929AAB] dark:bg-[#22252A]">
+        Loading workspace...
       </div>
     );
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#05070B]">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#F7F7F7] text-[#393E46] transition-colors duration-200 dark:bg-[#22252A] dark:text-[#F7F7F7]">
       <WorkspaceHeader onExportJson={handleExportJson} />
 
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
         <SkillsSidebar />
-        {activeView === "canvas" ? <SkillTreeCanvas /> : <ActiveQuestsView />}
+        <div
+          key={`${activeView}-${activeBoard?.id ?? "none"}`}
+          className="animate-view-enter relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+        >
+          {activeView === "canvas" ? <SkillTreeCanvas /> : <ActiveQuestsView />}
+        </div>
         <NodeInspector />
       </main>
 
-      <AddSkillModal />
+      <NewGoalModal />
       <CommandMenu onExportJson={handleExportJson} />
       <TrailLauncherModal />
+      <ConfirmDialog />
     </div>
   );
 }
