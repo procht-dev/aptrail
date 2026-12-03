@@ -6,6 +6,7 @@ import { useUiStore } from "@/store/ui-store";
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
 import {
   ArrowRight,
+  CalendarCheck2,
   Check,
   Compass,
   Crown,
@@ -16,7 +17,7 @@ import {
   Plus,
   Sparkles,
 } from "lucide-react";
-import { memo, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { getNodeIconComponent } from "./node-icons";
 
 export interface UpcomingTrailPreview {
@@ -135,9 +136,12 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
 
   const updateNodeFields = useBoardStore((s) => s.updateNodeFields);
   const isEditMode = useUiStore((s) => s.isEditMode);
+  const setHoveredNode = useUiStore((s) => s.setHoveredNode);
   const startPlusDrag = useUiStore((s) => s.startPlusDrag);
-  const [hoverAngle, setHoverAngle] = useState<number>(Math.PI / 2);
+  const hoverAngleRef = useRef<number>(Math.PI / 2);
+  const plusBtnRef = useRef<HTMLButtonElement>(null);
   const [isCursorNear, setIsCursorNear] = useState(false);
+  const [isPopupHovered, setIsPopupHovered] = useState(false);
 
   const theme = CIRCLE_THEMES[evaluation.computedState];
   const isHorizontal = layoutDirection === "LR";
@@ -147,13 +151,20 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
   const isLocked = evaluation.computedState === "locked";
   const isDone =
     evaluation.computedState === "completed" || evaluation.computedState === "mastered";
-  const isActiveFocus = selected || isHovered;
+  const showHoverHud = isHovered || isPopupHovered;
+  const isActiveFocus = selected || showHoverHud;
+  const completedDateLabel = useMemo(() => {
+    if (!isDone || !trailNode.completedAt) return null;
+    const d = new Date(trailNode.completedAt);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  }, [isDone, trailNode.completedAt]);
 
   const isImageNode = Boolean(trailNode.imageUrl && trailNode.showImageAsNode);
   const CustomIcon = getNodeIconComponent(trailNode.iconName);
   const baseDiameter = isImageNode
     ? Math.max(48, Math.min(220, trailNode.imageSize ?? 76))
-    : getCircleSizePx(trailNode.type);
+    : Math.max(36, Math.min(140, trailNode.nodeSize ?? getCircleSizePx(trailNode.type)));
   const ringRadius = baseDiameter / 2 + 4;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringDashOffset =
@@ -177,8 +188,23 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
       : null;
 
   const orbitRadius = baseDiameter / 2 + 14;
-  const plusOffsetX = Math.cos(hoverAngle) * orbitRadius;
-  const plusOffsetY = Math.sin(hoverAngle) * orbitRadius;
+
+  const computePlusOffset = (angle: number): { ox: number; oy: number } => {
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    if (isImageNode) {
+      const edgeDist = baseDiameter / 2 + 14;
+      const denom = Math.max(Math.abs(cos), Math.abs(sin), 0.001);
+      return {
+        ox: (cos / denom) * edgeDist,
+        oy: (sin / denom) * edgeDist,
+      };
+    }
+    return {
+      ox: cos * orbitRadius,
+      oy: sin * orbitRadius,
+    };
+  };
 
   const handleNodeMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!isEditMode) return;
@@ -188,7 +214,12 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
     const dx = e.clientX - cx;
     const dy = e.clientY - cy;
     if (Math.hypot(dx, dy) > 4) {
-      setHoverAngle(Math.atan2(dy, dx));
+      const nextAngle = Math.atan2(dy, dx);
+      hoverAngleRef.current = nextAngle;
+      if (plusBtnRef.current) {
+        const { ox, oy } = computePlusOffset(nextAngle);
+        plusBtnRef.current.style.transform = `translate(calc(-50% + ${ox.toFixed(1)}px), calc(-50% + ${oy.toFixed(1)}px))`;
+      }
     }
   };
 
@@ -212,6 +243,8 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
     window.addEventListener("pointerup", onUp, { once: true });
   };
 
+  const initialPlusOffset = computePlusOffset(hoverAngleRef.current);
+
   return (
     <div
       onMouseEnter={() => setIsCursorNear(true)}
@@ -226,12 +259,12 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
         }`}
       >
         <span
-          className={`inline-block rounded-lg border px-2.5 py-0.5 text-[12px] leading-tight backdrop-blur-[6px] transition-all duration-200 ${
+          className={`inline-block rounded-lg border px-2.5 py-0.5 text-[12px] leading-tight transition-colors duration-150 ${
             isActiveFocus
               ? "border-[#393E46]/25 bg-white/96 font-semibold text-[#393E46] shadow-[0_4px_14px_rgba(57,62,70,0.12)] dark:border-[#F7F7F7]/20 dark:bg-[#2B2F36]/96 dark:text-[#F7F7F7] dark:shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
               : isUpcomingTarget
-                ? "border-[#393E46]/18 bg-white/92 font-medium text-[#393E46] shadow-[0_2px_8px_rgba(57,62,70,0.08)] dark:border-[#F7F7F7]/15 dark:bg-[#2B2F36]/92 dark:text-[#F7F7F7]"
-                : `border-[#393E46]/10 bg-[#F7F7F7]/90 font-medium shadow-[0_1px_4px_rgba(57,62,70,0.05)] dark:border-[#F7F7F7]/10 dark:bg-[#22252A]/90 ${theme.labelText}`
+                ? "border-[#393E46]/18 bg-white/95 font-medium text-[#393E46] shadow-[0_2px_8px_rgba(57,62,70,0.08)] dark:border-[#F7F7F7]/15 dark:bg-[#2B2F36]/95 dark:text-[#F7F7F7]"
+                : `border-[#393E46]/10 bg-[#F7F7F7]/95 font-medium shadow-[0_1px_4px_rgba(57,62,70,0.05)] dark:border-[#F7F7F7]/10 dark:bg-[#22252A]/95 ${theme.labelText}`
           }`}
         >
           {trailNode.title}
@@ -255,7 +288,7 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
       {/* Minimalist Node Core (Circle or Resizable Image) with Architectural Shadow */}
       <div
         style={{ width: baseDiameter, height: baseDiameter }}
-        className={`relative flex shrink-0 items-center justify-center border-[1.75px] transition-all duration-200 ease-out ${
+        className={`relative flex shrink-0 items-center justify-center border-[1.75px] transition-[transform,box-shadow,border-color,background-color] duration-200 ease-out ${
           isImageNode ? "overflow-hidden rounded-2xl" : "rounded-full"
         } ${theme.shell} ${scaleClass} ${isActiveFocus ? theme.activeElevation : ""} ${
           isEditMode && !isActiveFocus
@@ -389,13 +422,14 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
 
       {isEditMode && isCursorNear && (
         <button
+          ref={plusBtnRef}
           type="button"
           onPointerDown={(e) => {
             if (e.button !== 0) return;
             e.stopPropagation();
             startPlusDrag({
               sourceNodeId: trailNode.id,
-              angleRad: hoverAngle,
+              angleRad: hoverAngleRef.current,
               startClientX: e.clientX,
               startClientY: e.clientY,
             });
@@ -404,118 +438,140 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
           style={{
             left: "50%",
             top: "50%",
-            transform: `translate(calc(-50% + ${plusOffsetX.toFixed(1)}px), calc(-50% + ${plusOffsetY.toFixed(1)}px))`,
+            transform: `translate(calc(-50% + ${initialPlusOffset.ox.toFixed(1)}px), calc(-50% + ${initialPlusOffset.oy.toFixed(1)}px))`,
           }}
-          className="nodrag nopan absolute z-20 flex h-5.5 w-5.5 items-center justify-center rounded-full border border-[#393E46]/25 bg-white text-[#393E46] shadow-[0_3px_10px_rgba(57,62,70,0.18)] transition-[opacity,background-color,color,border-color] duration-150 hover:border-[#393E46] hover:bg-[#393E46] hover:text-[#F7F7F7] dark:border-[#F7F7F7]/25 dark:bg-[#2B2F36] dark:text-[#F7F7F7] dark:hover:border-[#EEEEEE] dark:hover:bg-[#EEEEEE] dark:hover:text-[#22252A]"
+          className="nodrag nopan absolute z-20 flex h-5.5 w-5.5 items-center justify-center rounded-full border border-[#393E46]/25 bg-white text-[#393E46] shadow-[0_3px_10px_rgba(57,62,70,0.18)] transition-[background-color,color,border-color] duration-150 hover:border-[#393E46] hover:bg-[#393E46] hover:text-[#F7F7F7] dark:border-[#F7F7F7]/25 dark:bg-[#2B2F36] dark:text-[#F7F7F7] dark:hover:border-[#EEEEEE] dark:hover:bg-[#EEEEEE] dark:hover:text-[#22252A]"
         >
           <Plus className="h-3 w-3" />
         </button>
       )}
 
-      {/* Minimalist Hover HUD Popover: Node Details + Reference Image + Upcoming Trails */}
-      {isHovered && (
-        <div className="animate-hud-pop pointer-events-none absolute left-1/2 top-full z-50 mt-4 w-[276px] rounded-2xl border border-[#393E46]/12 bg-white/96 p-3.5 text-left shadow-[0_16px_40px_rgba(57,62,70,0.14),0_2px_8px_rgba(57,62,70,0.06)] backdrop-blur-md dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36]/96 dark:shadow-[0_18px_46px_rgba(0,0,0,0.55)]">
-          {trailNode.imageUrl && !trailNode.showImageAsNode && (
-            <div className="mb-2.5 overflow-hidden rounded-xl border border-[#393E46]/10 bg-[#F7F7F7] dark:border-[#F7F7F7]/10 dark:bg-[#22252A]">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={trailNode.imageUrl}
-                alt={trailNode.title}
-                className="max-h-36 w-full object-cover"
-              />
-            </div>
-          )}
-
-          {/* Top State & Gate Row */}
-          <div className="flex items-center justify-between gap-2">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${theme.badgeClass}`}
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${theme.dotClass}`} />
-              {theme.stateText}
-            </span>
-
-            {evaluation.progressLabel ? (
-              <span className="font-mono-tabular text-[11px] font-medium text-[#393E46] dark:text-[#F7F7F7]">
-                {evaluation.progressLabel}
-              </span>
-            ) : gateLabel ? (
-              <span className="font-mono-tabular text-[10.5px] text-[#929AAB]">{gateLabel}</span>
-            ) : (
-              <span className="text-[10.5px] capitalize text-[#929AAB]">{trailNode.type}</span>
+      {/* Minimalist Hoverable HUD Popover: Node Details + Completion Date + Full Reference Image + Upcoming Trails */}
+      {showHoverHud && (
+        <div
+          onMouseEnter={() => {
+            setIsPopupHovered(true);
+            setHoveredNode(trailNode.id);
+          }}
+          onMouseLeave={() => {
+            setIsPopupHovered(false);
+            setHoveredNode(null);
+          }}
+          className="nodrag nopan pointer-events-auto absolute left-1/2 top-full z-50 pt-3 -translate-x-1/2"
+        >
+          <div className="animate-hud-pop relative left-1/2 w-[276px] rounded-2xl border border-[#393E46]/12 bg-white/96 p-3.5 text-left shadow-[0_16px_40px_rgba(57,62,70,0.14),0_2px_8px_rgba(57,62,70,0.06)] backdrop-blur-md dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36]/96 dark:shadow-[0_18px_46px_rgba(0,0,0,0.55)]">
+            {trailNode.imageUrl && !trailNode.showImageAsNode && (
+              <div className="mb-2.5 w-full overflow-hidden rounded-xl border border-[#393E46]/10 bg-[#F7F7F7] dark:border-[#F7F7F7]/10 dark:bg-[#22252A]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={trailNode.imageUrl}
+                  alt={trailNode.title}
+                  className="block h-auto w-full object-contain"
+                />
+              </div>
             )}
-          </div>
 
-          <h4 className="mt-2 text-[13.5px] font-semibold leading-snug text-[#393E46] dark:text-[#F7F7F7]">
-            {trailNode.title}
-          </h4>
-
-          {trailNode.summary ? (
-            <p className="mt-1 text-[12px] leading-relaxed text-[#646B77] dark:text-[#C5CBD6]">
-              {trailNode.summary}
-            </p>
-          ) : trailNode.notesMd ? (
-            <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-[#646B77] dark:text-[#C5CBD6]">
-              {trailNode.notesMd}
-            </p>
-          ) : null}
-
-          {evaluation.isPausedWithProgress && (
-            <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-[#FEF3C7]/70 px-2 py-1 text-[11px] text-[#92400E] dark:bg-[#D97706]/20 dark:text-[#FCD34D]">
-              <PauseCircle className="h-3.5 w-3.5 shrink-0" />
-              <span>Paused — logged progress is preserved</span>
-            </div>
-          )}
-
-          {isLocked && evaluation.totalPrereqCount > 0 && (
-            <div className="font-mono-tabular mt-2 text-[11px] text-[#929AAB]">
-              Prerequisites met: {evaluation.satisfiedPrereqCount} /{" "}
-              {evaluation.requiredPrereqCount}
-            </div>
-          )}
-
-          {/* Upcoming Trails / Next Paths Section */}
-          <div className="mt-3 border-t border-[#EEEEEE] pt-2.5 dark:border-[#393E46]">
-            <div className="flex items-center justify-between text-[10.5px] font-medium text-[#393E46] dark:text-[#F7F7F7]">
-              <span className="inline-flex items-center gap-1">
-                <Sparkles className="h-3 w-3 text-[#929AAB]" />
-                Upcoming paths
+            {/* Top State & Gate Row */}
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${theme.badgeClass}`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${theme.dotClass}`} />
+                {theme.stateText}
               </span>
-              {totalDownstreamCount > 0 && (
-                <span className="font-mono-tabular text-[#929AAB]">
-                  {totalDownstreamCount} downstream
+
+              {evaluation.progressLabel ? (
+                <span className="font-mono-tabular text-[11px] font-medium text-[#393E46] dark:text-[#F7F7F7]">
+                  {evaluation.progressLabel}
                 </span>
+              ) : gateLabel ? (
+                <span className="font-mono-tabular text-[10.5px] text-[#929AAB]">{gateLabel}</span>
+              ) : (
+                <span className="text-[10.5px] capitalize text-[#929AAB]">{trailNode.type}</span>
               )}
             </div>
 
-            {upcomingTrails.length === 0 ? (
-              <p className="mt-1 text-[11.5px] text-[#929AAB]">
-                Apex milestone — completes this branch.
-              </p>
-            ) : (
-              <ul className="mt-1.5 space-y-1">
-                {upcomingTrails.slice(0, 4).map((next) => {
-                  const nextDot = CIRCLE_THEMES[next.state].dotClass;
-                  return (
-                    <li
-                      key={next.id}
-                      className="flex items-center justify-between gap-2 text-[11.5px] text-[#393E46] dark:text-[#EEEEEE]"
-                    >
-                      <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-                        <ArrowRight className="h-3 w-3 shrink-0 text-[#929AAB]" />
-                        <span className="truncate">{next.title}</span>
-                      </span>
-                      <span className={`h-2 w-2 shrink-0 rounded-full ${nextDot}`} />
-                    </li>
-                  );
-                })}
-                {upcomingTrails.length > 4 && (
-                  <li className="font-mono-tabular text-[10.5px] text-[#929AAB]">
-                    +{upcomingTrails.length - 4} more direct paths
-                  </li>
-                )}
-              </ul>
+            <h4 className="mt-2 text-[13.5px] font-semibold leading-snug text-[#393E46] dark:text-[#F7F7F7]">
+              {trailNode.title}
+            </h4>
+
+            {completedDateLabel && (
+              <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-[#EEEEEE] px-2 py-0.5 text-[11px] font-medium text-[#393E46] dark:bg-[#22252A] dark:text-[#EEEEEE]">
+                <CalendarCheck2 className="h-3 w-3 text-[#929AAB]" />
+                <span>
+                  {evaluation.computedState === "mastered" ? "Mastered" : "Completed"}{" "}
+                  {completedDateLabel}
+                </span>
+              </div>
             )}
+
+            {trailNode.summary ? (
+              <p className="mt-1 text-[12px] leading-relaxed text-[#646B77] dark:text-[#C5CBD6]">
+                {trailNode.summary}
+              </p>
+            ) : trailNode.notesMd ? (
+              <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-[#646B77] dark:text-[#C5CBD6]">
+                {trailNode.notesMd}
+              </p>
+            ) : null}
+
+            {evaluation.isPausedWithProgress && (
+              <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-[#FEF3C7]/70 px-2 py-1 text-[11px] text-[#92400E] dark:bg-[#D97706]/20 dark:text-[#FCD34D]">
+                <PauseCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>Paused — logged progress is preserved</span>
+              </div>
+            )}
+
+            {isLocked && evaluation.totalPrereqCount > 0 && (
+              <div className="font-mono-tabular mt-2 text-[11px] text-[#929AAB]">
+                Prerequisites met: {evaluation.satisfiedPrereqCount} /{" "}
+                {evaluation.requiredPrereqCount}
+              </div>
+            )}
+
+            {/* Upcoming Trails / Next Paths Section */}
+            <div className="mt-3 border-t border-[#EEEEEE] pt-2.5 dark:border-[#393E46]">
+              <div className="flex items-center justify-between text-[10.5px] font-medium text-[#393E46] dark:text-[#F7F7F7]">
+                <span className="inline-flex items-center gap-1">
+                  <Sparkles className="h-3 w-3 text-[#929AAB]" />
+                  Upcoming paths
+                </span>
+                {totalDownstreamCount > 0 && (
+                  <span className="font-mono-tabular text-[#929AAB]">
+                    {totalDownstreamCount} downstream
+                  </span>
+                )}
+              </div>
+
+              {upcomingTrails.length === 0 ? (
+                <p className="mt-1 text-[11.5px] text-[#929AAB]">
+                  Apex milestone — completes this branch.
+                </p>
+              ) : (
+                <ul className="mt-1.5 space-y-1">
+                  {upcomingTrails.slice(0, 4).map((next) => {
+                    const nextDot = CIRCLE_THEMES[next.state].dotClass;
+                    return (
+                      <li
+                        key={next.id}
+                        className="flex items-center justify-between gap-2 text-[11.5px] text-[#393E46] dark:text-[#EEEEEE]"
+                      >
+                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                          <ArrowRight className="h-3 w-3 shrink-0 text-[#929AAB]" />
+                          <span className="truncate">{next.title}</span>
+                        </span>
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${nextDot}`} />
+                      </li>
+                    );
+                  })}
+                  {upcomingTrails.length > 4 && (
+                    <li className="font-mono-tabular text-[10.5px] text-[#929AAB]">
+                      +{upcomingTrails.length - 4} more direct paths
+                    </li>
+                  )}
+                </ul>
+              )}
+            </div>
           </div>
         </div>
       )}

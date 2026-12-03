@@ -8,7 +8,7 @@ export type ComputedState = "locked" | "available" | "in_progress" | "completed"
 
 export type EdgeKind = "prerequisite" | "synergy";
 
-export type LayoutDirection = "TB" | "LR" | "RADIAL";
+export type LayoutDirection = "TB" | "LR" | "RADIAL" | "CUSTOM";
 
 export interface ChecklistItem {
   id: string;
@@ -43,6 +43,7 @@ export interface TrailBoard {
   description: string;
   icon: string;
   layoutDirection: LayoutDirection;
+  customPositions?: Record<string, { x: number; y: number }>;
   viewport: {
     x: number;
     y: number;
@@ -50,6 +51,7 @@ export interface TrailBoard {
   };
   createdAt: string;
   updatedAt: string;
+  archivedAt?: string | null;
   deletedAt: string | null;
 }
 
@@ -65,6 +67,7 @@ export interface TrailNode {
   imageUrl?: string | null;
   showImageAsNode?: boolean;
   imageSize?: number;
+  nodeSize?: number;
   positionX: number;
   positionY: number;
   unlockMode: UnlockMode;

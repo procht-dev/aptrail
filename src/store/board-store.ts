@@ -12,13 +12,16 @@ import type {
   TrailNode,
 } from "@/core/dag/types";
 import { evaluateGraph } from "@/core/dag/unlock-engine";
-import { parseOutlineToPortableDoc } from "@/core/portable/outline-parser";
 import {
   exportBoardToPortableJson,
   sanitizeAndInstantiatePortableBoard,
 } from "@/core/portable/sanitizer";
 import { createUlid } from "@/core/ulid";
 import { STARTER_TEMPLATES } from "@/features/templates/starter-seeds";
+import {
+  type TreeStructureId,
+  buildTreeStructureDocument,
+} from "@/features/templates/tree-structures";
 import {
   listStoredBoards,
   loadStoredBoardBundle,
@@ -55,6 +58,7 @@ const EMPTY_EVALUATION: GraphEvaluationResult = {
 interface BoardState {
   isHydrated: boolean;
   boards: TrailBoard[];
+  archivedBoards: TrailBoard[];
   activeBoard: TrailBoard | null;
   nodes: TrailNode[];
   edges: TrailEdge[];
@@ -68,14 +72,18 @@ interface BoardState {
   hydrate: () => Promise<void>;
   switchBoard: (boardId: string) => Promise<void>;
   createBoardFromTemplate: (templateKey: string) => Promise<void>;
-  createBoardFromOutline: (
-    outlineText: string,
+  createBoardFromStructure: (
+    structureId: TreeStructureId,
+    title: string,
     layoutDirection?: LayoutDirection,
-  ) => Promise<boolean>;
+    nodeCount?: number,
+  ) => Promise<void>;
   createBlankBoard: (title?: string, layoutDirection?: LayoutDirection) => Promise<void>;
   importBoardFromJson: (rawInput: unknown) => Promise<{ prunedCycles: number }>;
   exportActiveBoardJson: (includeProgress?: boolean) => string | null;
   renameActiveBoard: (title: string) => Promise<void>;
+  archiveBoard: (boardId: string) => Promise<void>;
+  unarchiveBoard: (boardId: string) => Promise<void>;
   deleteBoard: (boardId: string) => Promise<void>;
 
   addStandaloneNode: (partial?: {
@@ -106,6 +114,7 @@ interface BoardState {
         | "imageUrl"
         | "showImageAsNode"
         | "imageSize"
+        | "nodeSize"
         | "type"
         | "unlockMode"
         | "unlockThreshold"
@@ -183,6 +192,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
   return {
     isHydrated: false,
     boards: [],
+    archivedBoards: [],
     activeBoard: null,
     nodes: [],
     edges: [],
@@ -202,14 +212,18 @@ export const useBoardStore = create<BoardState>((set, get) => {
         useUiStore.getState().setSidebarOpen(false);
       }
 
-      const existingBoards = await listStoredBoards();
-      if (existingBoards.length > 0) {
-        const firstBoard = existingBoards[0]!;
+      const allBoards = await listStoredBoards();
+      const activeBoards = allBoards.filter((b) => !b.archivedAt);
+      const archivedBoards = allBoards.filter((b) => Boolean(b.archivedAt));
+
+      if (activeBoards.length > 0) {
+        const firstBoard = activeBoards[0]!;
         const bundle = await loadStoredBoardBundle(firstBoard.id);
         const evaluation = evaluateGraph(bundle.nodes, bundle.edges);
         set({
           isHydrated: true,
-          boards: existingBoards,
+          boards: activeBoards,
+          archivedBoards,
           activeBoard: bundle.board ?? firstBoard,
           nodes: bundle.nodes,
           edges: bundle.edges,
@@ -230,6 +244,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
       set({
         isHydrated: true,
         boards: [instantiated.board],
+        archivedBoards,
         activeBoard: instantiated.board,
         nodes: instantiated.nodes,
         edges: instantiated.edges,
@@ -278,11 +293,9 @@ export const useBoardStore = create<BoardState>((set, get) => {
       }));
     },
 
-    createBoardFromOutline: async (outlineText, layoutDirection = "RADIAL") => {
-      const parsed = parseOutlineToPortableDoc(outlineText, layoutDirection);
-      if (!parsed) return false;
-
-      const instantiated = sanitizeAndInstantiatePortableBoard(parsed.document);
+    createBoardFromStructure: async (structureId, title, layoutDirection = "RADIAL", nodeCount) => {
+      const doc = buildTreeStructureDocument(structureId, title, layoutDirection, nodeCount);
+      const instantiated = sanitizeAndInstantiatePortableBoard(doc);
       const coords = await computeAutoLayoutPositions(
         instantiated.nodes,
         instantiated.edges,
@@ -296,7 +309,10 @@ export const useBoardStore = create<BoardState>((set, get) => {
 
       await persistFullBoardBundle(instantiated.board, finalNodes, instantiated.edges);
       const evaluation = evaluateGraph(finalNodes, instantiated.edges);
-      useUiStore.getState().selectNode(null);
+      const rootId = finalNodes[0]?.id ?? null;
+
+      useUiStore.getState().setEditMode(true);
+      useUiStore.getState().selectNode(rootId, { openInspector: false });
       useUiStore.getState().setNewGoalModalOpen(false);
       useUiStore.getState().setActiveView("canvas");
 
@@ -310,8 +326,6 @@ export const useBoardStore = create<BoardState>((set, get) => {
         undoStack: [],
         redoStack: [],
       }));
-
-      return true;
     },
 
     createBlankBoard: async (title, layoutDirection = "RADIAL") => {
@@ -430,8 +444,45 @@ export const useBoardStore = create<BoardState>((set, get) => {
       await persistBoardMeta(updated);
     },
 
+    archiveBoard: async (boardId) => {
+      const { boards, archivedBoards, activeBoard } = get();
+      const target = boards.find((b) => b.id === boardId);
+      if (!target || boards.length <= 1) return; // Always retain at least 1 active goal
+      const now = new Date().toISOString();
+      const archived: TrailBoard = { ...target, archivedAt: now, updatedAt: now };
+      const remaining = boards.filter((b) => b.id !== boardId);
+      set({
+        boards: remaining,
+        archivedBoards: [archived, ...archivedBoards],
+      });
+      await persistBoardMeta(archived);
+      if (activeBoard?.id === boardId && remaining[0]) {
+        await get().switchBoard(remaining[0].id);
+      }
+    },
+
+    unarchiveBoard: async (boardId) => {
+      const { boards, archivedBoards } = get();
+      const target = archivedBoards.find((b) => b.id === boardId);
+      if (!target) return;
+      const now = new Date().toISOString();
+      const restored: TrailBoard = { ...target, archivedAt: null, updatedAt: now };
+      set({
+        boards: [restored, ...boards],
+        archivedBoards: archivedBoards.filter((b) => b.id !== boardId),
+      });
+      await persistBoardMeta(restored);
+      await get().switchBoard(restored.id);
+    },
+
     deleteBoard: async (boardId) => {
-      const { boards, activeBoard } = get();
+      const { boards, archivedBoards, activeBoard } = get();
+      const isArchived = archivedBoards.some((b) => b.id === boardId);
+      if (isArchived) {
+        await softDeleteStoredBoard(boardId);
+        set({ archivedBoards: archivedBoards.filter((b) => b.id !== boardId) });
+        return;
+      }
       if (boards.length <= 1) return; // Always retain at least 1 active trail
       await softDeleteStoredBoard(boardId);
       const remaining = boards.filter((b) => b.id !== boardId);
@@ -629,7 +680,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
     },
 
     commitNodePositions: (positions) => {
-      const { activeBoard, nodes } = get();
+      const { activeBoard, boards, nodes, edges, undoStack } = get();
       if (!activeBoard) return;
       const now = new Date().toISOString();
       const changed: TrailNode[] = [];
@@ -654,8 +705,30 @@ export const useBoardStore = create<BoardState>((set, get) => {
       });
 
       if (changed.length === 0) return;
-      set({ nodes: nextNodes });
+
+      const customPositions: Record<string, { x: number; y: number }> = {};
+      for (const n of nextNodes) {
+        if (n.deletedAt === null) {
+          customPositions[n.id] = { x: n.positionX, y: n.positionY };
+        }
+      }
+
+      const updatedBoard: TrailBoard = {
+        ...activeBoard,
+        layoutDirection: "CUSTOM",
+        customPositions,
+        updatedAt: now,
+      };
+
+      set({
+        nodes: nextNodes,
+        activeBoard: updatedBoard,
+        boards: boards.map((b) => (b.id === updatedBoard.id ? updatedBoard : b)),
+        undoStack: pushUndoEntry(undoStack, { nodes, edges }),
+        redoStack: [],
+      });
       void persistNodes(activeBoard.id, changed);
+      void persistBoardMeta(updatedBoard);
     },
 
     updateNodeFields: (nodeId, patch) => {
@@ -1070,8 +1143,23 @@ export const useBoardStore = create<BoardState>((set, get) => {
       if (!activeBoard || nodes.length === 0) return;
 
       const nextDirection = direction ?? activeBoard.layoutDirection;
-      const coords = await computeAutoLayoutPositions(nodes, edges, nextDirection);
       const now = new Date().toISOString();
+
+      // Snapshot custom positions if currently in CUSTOM before switching to an auto-layout
+      let savedCustomPositions = activeBoard.customPositions;
+      if (activeBoard.layoutDirection === "CUSTOM" && nextDirection !== "CUSTOM") {
+        savedCustomPositions = {};
+        for (const n of nodes) {
+          if (n.deletedAt === null) {
+            savedCustomPositions[n.id] = { x: n.positionX, y: n.positionY };
+          }
+        }
+      }
+
+      const coords =
+        nextDirection === "CUSTOM" && savedCustomPositions
+          ? savedCustomPositions
+          : await computeAutoLayoutPositions(nodes, edges, nextDirection);
 
       const nextNodes = nodes.map((n) => ({
         ...n,
@@ -1083,6 +1171,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
       const updatedBoard: TrailBoard = {
         ...activeBoard,
         layoutDirection: nextDirection,
+        customPositions: savedCustomPositions,
         updatedAt: now,
       };
 

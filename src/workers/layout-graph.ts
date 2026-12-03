@@ -157,7 +157,7 @@ export async function computeAutoLayoutPositions(
 
   if (activeNodes.length === 0) return {};
 
-  if (direction === "RADIAL") {
+  if (direction === "RADIAL" || direction === "CUSTOM") {
     return computeRadialPositions(activeNodes, activeEdges);
   }
 

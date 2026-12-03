@@ -74,14 +74,19 @@ function PrerequisiteEdgeComponent({
       const uy = dy / dist;
       const sourceNode = sourceInternal.data?.trailNode;
       const targetNode = targetInternal.data?.trailNode;
-      const sourceR =
-        sourceNode?.imageUrl && sourceNode?.showImageAsNode
-          ? Math.max(48, Math.min(220, sourceNode.imageSize ?? 76)) / 2 + 2
-          : getCircleRadiusPx(sourceNode?.type) + 2;
-      const targetR =
-        targetNode?.imageUrl && targetNode?.showImageAsNode
-          ? Math.max(48, Math.min(220, targetNode.imageSize ?? 76)) / 2 + 2
-          : getCircleRadiusPx(targetNode?.type) + 2;
+      const getBoundaryDist = (n: typeof sourceNode): number => {
+        if (n?.imageUrl && n?.showImageAsNode) {
+          const half = Math.max(48, Math.min(220, n.imageSize ?? 76)) / 2 + 2;
+          const denom = Math.max(Math.abs(ux), Math.abs(uy), 0.001);
+          return half / denom;
+        }
+        const diam = n?.nodeSize
+          ? Math.max(36, Math.min(140, n.nodeSize))
+          : getCircleRadiusPx(n?.type) * 2;
+        return diam / 2 + 2;
+      };
+      const sourceR = getBoundaryDist(sourceNode);
+      const targetR = getBoundaryDist(targetNode);
 
       sx = scx + ux * sourceR;
       sy = scy + uy * sourceR;

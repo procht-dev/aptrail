@@ -1,12 +1,14 @@
 "use client";
 
 import { getNodeBreadcrumb } from "@/core/dag/graph-queries";
-import type { ManualStatus, MetricConfig, NodeType, UnlockMode } from "@/core/dag/types";
+import type { ManualStatus, MetricConfig, UnlockMode } from "@/core/dag/types";
 import { isSatisfyingState } from "@/core/dag/unlock-engine";
 import { NODE_ICON_OPTIONS } from "@/features/canvas/nodes/node-icons";
 import { useBoardStore } from "@/store/board-store";
 import { useUiStore } from "@/store/ui-store";
 import {
+  CalendarCheck2,
+  Crop,
   ExternalLink,
   GitBranchPlus,
   ImagePlus,
@@ -18,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { ImageCropModal } from "./ImageCropModal";
 
 export function NodeInspector() {
   const nodes = useBoardStore((s) => s.nodes);
@@ -47,6 +50,10 @@ export function NodeInspector() {
   const [newSubItemLabel, setNewSubItemLabel] = useState("");
   const [newResTitle, setNewResTitle] = useState("");
   const [newResUrl, setNewResUrl] = useState("");
+  const [cropSession, setCropSession] = useState<{
+    src: string;
+    mode: "icon" | "reference";
+  } | null>(null);
 
   const node = useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -110,16 +117,29 @@ export function NodeInspector() {
             type="text"
             value={node.title}
             onChange={(e) => updateNodeFields(node.id, { title: e.target.value })}
-            placeholder="Milestone title"
-            className="w-full rounded-xl border border-transparent bg-transparent px-2 py-1 text-[17px] font-semibold tracking-[-0.015em] text-[#393E46] focus:border-[#393E46]/25 focus:bg-white focus:outline-none dark:text-[#F7F7F7] dark:focus:border-[#F7F7F7]/20 dark:focus:bg-[#2B2F36]"
+            placeholder="Name"
+            className="w-full rounded-xl border border-transparent bg-transparent px-2 py-1 text-[17px] font-semibold tracking-[-0.015em] text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/25 focus:bg-white focus:outline-none dark:text-[#F7F7F7] dark:focus:border-[#F7F7F7]/20 dark:focus:bg-[#2B2F36]"
           />
           <textarea
             rows={2}
             value={node.summary}
             onChange={(e) => updateNodeFields(node.id, { summary: e.target.value })}
-            placeholder="Short objective or clear pass standard..."
-            className="w-full resize-none rounded-xl border border-[#393E46]/12 bg-white px-3 py-2 text-[12.5px] leading-relaxed text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7]"
+            placeholder="Description"
+            className="w-full resize-none rounded-xl border border-[#393E46]/12 bg-white px-3 py-2 text-[12.5px] leading-relaxed text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7] dark:focus:border-[#F7F7F7]/30 dark:focus:bg-[#2B2F36]"
           />
+          {node.completedAt && (
+            <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#EEEEEE] px-2.5 py-1 text-[11px] font-medium text-[#393E46] dark:bg-[#2B2F36] dark:text-[#EEEEEE]">
+              <CalendarCheck2 className="h-3.5 w-3.5 text-[#929AAB]" />
+              <span>
+                Completed{" "}
+                {new Date(node.completedAt).toLocaleDateString(undefined, {
+                  month: "short",
+                  day: "numeric",
+                  year: "numeric",
+                })}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Node Icon Picker & Custom Circular Icon Image */}
@@ -152,10 +172,7 @@ export function NodeInspector() {
                     const reader = new FileReader();
                     reader.onload = () => {
                       if (typeof reader.result === "string") {
-                        updateNodeFields(node.id, {
-                          iconImageUrl: reader.result,
-                          iconName: null,
-                        });
+                        setCropSession({ src: reader.result, mode: "icon" });
                       }
                     };
                     reader.readAsDataURL(file);
@@ -217,13 +234,23 @@ export function NodeInspector() {
               Hover reference image
             </span>
             {node.imageUrl && (
-              <button
-                type="button"
-                onClick={() => updateNodeFields(node.id, { imageUrl: null })}
-                className="text-[11px] font-medium text-[#929AAB] hover:text-red-500"
-              >
-                Remove
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCropSession({ src: node.imageUrl!, mode: "reference" })}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#393E46] hover:underline dark:text-[#EEEEEE]"
+                >
+                  <Crop className="h-3 w-3" />
+                  Crop
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateNodeFields(node.id, { imageUrl: null })}
+                  className="text-[11px] font-medium text-[#929AAB] hover:text-red-500"
+                >
+                  Remove
+                </button>
+              </div>
             )}
           </div>
 
@@ -281,8 +308,8 @@ export function NodeInspector() {
               onChange={(e) =>
                 updateNodeFields(node.id, { imageUrl: e.target.value.trim() || null })
               }
-              placeholder="Paste image URL..."
-              className="min-w-0 flex-1 rounded-xl border border-[#393E46]/12 bg-[#F7F7F7] px-2.5 py-1.5 text-[12px] text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:bg-white focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#22252A] dark:text-[#F7F7F7]"
+              placeholder="Image URL"
+              className="min-w-0 flex-1 rounded-xl border border-[#393E46]/12 bg-[#F7F7F7] px-2.5 py-1.5 text-[12px] text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:bg-white focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#22252A] dark:text-[#F7F7F7] dark:focus:border-[#F7F7F7]/30 dark:focus:bg-[#22252A]"
             />
             <label className="shrink-0 cursor-pointer rounded-xl border border-[#393E46]/15 bg-[#EEEEEE] px-3 py-1.5 text-[11.5px] font-medium text-[#393E46] transition-colors hover:bg-[#393E46] hover:text-[#F7F7F7] dark:border-[#F7F7F7]/15 dark:bg-[#393E46] dark:text-[#F7F7F7] dark:hover:bg-[#EEEEEE] dark:hover:text-[#22252A]">
               Upload
@@ -369,7 +396,7 @@ export function NodeInspector() {
           </div>
         )}
 
-        {/* Node Status & Tier Controls */}
+        {/* Node Status & Resizable Node Size Slider */}
         <div className="grid grid-cols-2 gap-2.5">
           <div>
             <label className="mb-1 block text-[11.5px] font-medium text-[#929AAB]">Status</label>
@@ -386,18 +413,35 @@ export function NodeInspector() {
             </select>
           </div>
 
-          <div>
-            <label className="mb-1 block text-[11.5px] font-medium text-[#929AAB]">Node tier</label>
-            <select
-              value={node.type}
-              onChange={(e) => updateNodeFields(node.id, { type: e.target.value as NodeType })}
-              className="w-full rounded-xl border border-[#393E46]/12 bg-white px-2.5 py-1.5 text-[12.5px] text-[#393E46] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7]"
-            >
-              <option value="root">Root foundation</option>
-              <option value="domain">Domain branch</option>
-              <option value="skill">Skill step</option>
-              <option value="milestone">Major milestone</option>
-            </select>
+          <div className="flex flex-col justify-between">
+            <div className="mb-1 flex items-center justify-between text-[11.5px]">
+              <span className="font-medium text-[#929AAB]">Node size</span>
+              <span className="font-mono-tabular font-medium text-[#393E46] dark:text-[#F7F7F7]">
+                {node.nodeSize ??
+                  (node.type === "root"
+                    ? 62
+                    : node.type === "domain" || node.type === "milestone"
+                      ? 54
+                      : 46)}
+                px
+              </span>
+            </div>
+            <input
+              type="range"
+              min={36}
+              max={140}
+              step={2}
+              value={
+                node.nodeSize ??
+                (node.type === "root"
+                  ? 62
+                  : node.type === "domain" || node.type === "milestone"
+                    ? 54
+                    : 46)
+              }
+              onChange={(e) => updateNodeFields(node.id, { nodeSize: Number(e.target.value) })}
+              className="my-auto w-full accent-[#393E46] dark:accent-[#EEEEEE]"
+            />
           </div>
         </div>
 
@@ -600,8 +644,8 @@ export function NodeInspector() {
                   type="text"
                   value={newSubItemLabel}
                   onChange={(e) => setNewSubItemLabel(e.target.value)}
-                  placeholder="Add sub-milestone..."
-                  className="flex-1 rounded-lg border border-[#393E46]/12 bg-[#F7F7F7] px-2.5 py-1 text-[12px] text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:bg-white focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#22252A] dark:text-[#F7F7F7] dark:focus:border-[#F7F7F7]/30"
+                  placeholder="Sub-step"
+                  className="flex-1 rounded-lg border border-[#393E46]/12 bg-[#F7F7F7] px-2.5 py-1 text-[12px] text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:bg-white focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#22252A] dark:text-[#F7F7F7] dark:focus:border-[#F7F7F7]/30 dark:focus:bg-[#22252A]"
                 />
                 <button
                   type="submit"
@@ -617,14 +661,13 @@ export function NodeInspector() {
         {/* Notes */}
         <div>
           <label className="mb-1.5 block text-[12px] font-semibold text-[#393E46] dark:text-[#F7F7F7]">
-            Field notes & cues
+            Notes
           </label>
           <textarea
             rows={4}
             value={node.notesMd}
             onChange={(e) => updateNodeFields(node.id, { notesMd: e.target.value })}
-            placeholder="Form cues, study notes, benchmark weights, or personal reflections..."
-            className="w-full rounded-2xl border border-[#393E46]/12 bg-white p-3 text-[12.5px] leading-relaxed text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7]"
+            className="w-full rounded-2xl border border-[#393E46]/12 bg-white p-3 text-[12.5px] leading-relaxed text-[#393E46] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7]"
           />
         </div>
 
@@ -675,15 +718,15 @@ export function NodeInspector() {
               type="text"
               value={newResTitle}
               onChange={(e) => setNewResTitle(e.target.value)}
-              placeholder="Label"
-              className="min-w-0 rounded-lg border border-[#393E46]/12 bg-white px-2 py-1 text-[11.5px] text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7]"
+              placeholder="Name"
+              className="min-w-0 rounded-lg border border-[#393E46]/12 bg-white px-2 py-1 text-[11.5px] text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7] dark:focus:bg-[#2B2F36]"
             />
             <input
               type="text"
               value={newResUrl}
               onChange={(e) => setNewResUrl(e.target.value)}
               placeholder="https://..."
-              className="min-w-0 rounded-lg border border-[#393E46]/12 bg-white px-2 py-1 text-[11.5px] text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7]"
+              className="min-w-0 rounded-lg border border-[#393E46]/12 bg-white px-2 py-1 text-[11.5px] text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/40 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7] dark:focus:bg-[#2B2F36]"
             />
             <button
               type="submit"
@@ -722,6 +765,20 @@ export function NodeInspector() {
           Delete
         </button>
       </div>
+
+      <ImageCropModal
+        imageSrc={cropSession?.src ?? null}
+        mode={cropSession?.mode ?? "reference"}
+        onClose={() => setCropSession(null)}
+        onApply={(croppedDataUrl) => {
+          if (!cropSession) return;
+          if (cropSession.mode === "icon") {
+            updateNodeFields(node.id, { iconImageUrl: croppedDataUrl, iconName: null });
+          } else {
+            updateNodeFields(node.id, { imageUrl: croppedDataUrl });
+          }
+        }}
+      />
     </aside>
   );
 }

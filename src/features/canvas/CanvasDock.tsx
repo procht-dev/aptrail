@@ -1,11 +1,8 @@
 "use client";
 
-import type { LayoutDirection } from "@/core/dag/types";
 import { useBoardStore } from "@/store/board-store";
 import { useUiStore } from "@/store/ui-store";
 import {
-  ArrowDownUp,
-  ArrowLeftRight,
   Crosshair,
   Eye,
   GitBranchPlus,
@@ -13,7 +10,6 @@ import {
   Maximize2,
   Moon,
   MousePointerClick,
-  Orbit,
   Pencil,
   Plus,
   Redo2,
@@ -25,23 +21,10 @@ interface CanvasDockProps {
   onFitView: () => void;
 }
 
-const NEXT_DIRECTION: Record<LayoutDirection, LayoutDirection> = {
-  RADIAL: "TB",
-  TB: "LR",
-  LR: "RADIAL",
-};
-
-const DIRECTION_LABELS: Record<LayoutDirection, string> = {
-  RADIAL: "Outward Radial",
-  TB: "Top-to-Bottom",
-  LR: "Left-to-Right",
-};
-
 export function CanvasDock({ onFitView }: CanvasDockProps) {
   const activeBoard = useBoardStore((s) => s.activeBoard);
   const addStandaloneNode = useBoardStore((s) => s.addStandaloneNode);
   const spawnChildNode = useBoardStore((s) => s.spawnChildNode);
-  const runAutoLayout = useBoardStore((s) => s.runAutoLayout);
   const undo = useBoardStore((s) => s.undo);
   const redo = useBoardStore((s) => s.redo);
   const canUndo = useBoardStore((s) => s.undoStack.length > 0);
@@ -59,14 +42,6 @@ export function CanvasDock({ onFitView }: CanvasDockProps) {
   const autoCenterOnHover = useUiStore((s) => s.autoCenterOnHover);
   const toggleAutoCenterOnHover = useUiStore((s) => s.toggleAutoCenterOnHover);
   const requestLocateOnCanvas = useUiStore((s) => s.requestLocateOnCanvas);
-
-  const layoutDirection: LayoutDirection = activeBoard?.layoutDirection ?? "RADIAL";
-
-  const handleToggleDirection = async () => {
-    const nextDir = NEXT_DIRECTION[layoutDirection] ?? "RADIAL";
-    await runAutoLayout(nextDir);
-    requestAnimationFrame(() => onFitView());
-  };
 
   return (
     <div className="animate-dock-enter pointer-events-auto absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-[#393E46]/12 bg-white/92 px-2 py-1.5 shadow-[0_10px_30px_rgba(57,62,70,0.10),0_2px_6px_rgba(57,62,70,0.05)] backdrop-blur-md dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]/92 dark:shadow-[0_14px_38px_rgba(0,0,0,0.48),0_2px_8px_rgba(0,0,0,0.3)]">
@@ -169,22 +144,6 @@ export function CanvasDock({ onFitView }: CanvasDockProps) {
           <div className="mx-1 h-4 w-[1px] bg-[#393E46]/12 dark:bg-[#F7F7F7]/12" />
         </>
       )}
-
-      <button
-        type="button"
-        onClick={handleToggleDirection}
-        className="flex items-center gap-1 rounded-xl px-2 py-1.5 text-[12px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
-        title={`Switch flow direction (currently ${DIRECTION_LABELS[layoutDirection]})`}
-      >
-        {layoutDirection === "RADIAL" ? (
-          <Orbit className="h-3.5 w-3.5 text-[#393E46] dark:text-[#F7F7F7]" />
-        ) : layoutDirection === "TB" ? (
-          <ArrowDownUp className="h-3.5 w-3.5 text-[#929AAB]" />
-        ) : (
-          <ArrowLeftRight className="h-3.5 w-3.5 text-[#929AAB]" />
-        )}
-        <span className="font-mono-tabular text-[11px] text-[#929AAB]">{layoutDirection}</span>
-      </button>
 
       <button
         type="button"

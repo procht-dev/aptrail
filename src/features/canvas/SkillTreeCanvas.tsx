@@ -22,7 +22,7 @@ import {
   useReactFlow,
   useViewport,
 } from "@xyflow/react";
-import { AlertTriangle, Check, Plus, SlidersHorizontal } from "lucide-react";
+import { AlertTriangle, Check, Plus, RotateCw, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanvasDock } from "./CanvasDock";
 import { PrerequisiteEdge, type PrerequisiteFlowEdge } from "./edges/PrerequisiteEdge";
@@ -41,6 +41,13 @@ const edgeTypes: EdgeTypes = {
 };
 
 const NODE_ANCHOR_HALF = 28; // Half of 56x56 circular node anchor (aligns to 28px grid intersections)
+const FIT_VIEW_OPTIONS = { padding: 0.24, maxZoom: 1.05 } as const;
+const SNAP_GRID: [number, number] = [28, 28];
+const PAN_EDIT_BUTTONS = [1];
+const PAN_VIEW_BUTTONS = [0, 1];
+const MULTI_SELECT_KEYS = ["Shift", "Control", "Meta"];
+const DELETE_KEYS = ["Delete"];
+const PRO_OPTIONS = { hideAttribution: false } as const;
 
 function getCircleRadiusPx(type?: string): number {
   if (type === "root") return 31;
@@ -55,9 +62,79 @@ interface DraftConnectionLine {
   snappedTargetId: string | null;
 }
 
+/**
+ * Isolated overlay so useViewport() only re-renders the SVG line during active "+" drag,
+ * rather than re-rendering the entire SkillTreeCanvasInner on every pan/zoom frame.
+ */
+function DraftLineOverlay({
+  draftLine,
+  storeNodes,
+  isDark,
+}: {
+  draftLine: DraftConnectionLine;
+  storeNodes: readonly import("@/core/dag/types").TrailNode[];
+  isDark: boolean;
+}) {
+  const viewport = useViewport();
+  const srcNode = storeNodes.find((n) => n.id === draftLine.sourceNodeId);
+  if (!srcNode) return null;
+
+  const scx = srcNode.positionX + NODE_ANCHOR_HALF;
+  const scy = srcNode.positionY + NODE_ANCHOR_HALF;
+  const tgtNode = draftLine.snappedTargetId
+    ? storeNodes.find((n) => n.id === draftLine.snappedTargetId)
+    : null;
+
+  const tcx = tgtNode ? tgtNode.positionX + NODE_ANCHOR_HALF : draftLine.flowX;
+  const tcy = tgtNode ? tgtNode.positionY + NODE_ANCHOR_HALF : draftLine.flowY;
+  const dx = tcx - scx;
+  const dy = tcy - scy;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1) return null;
+
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const sr = getCircleRadiusPx(srcNode.type) + 2;
+  const tr = tgtNode ? getCircleRadiusPx(tgtNode.type) + 2 : 0;
+
+  const sx = (scx + ux * sr) * viewport.zoom + viewport.x;
+  const sy = (scy + uy * sr) * viewport.zoom + viewport.y;
+  const tx = (tcx - ux * tr) * viewport.zoom + viewport.x;
+  const ty = (tcy - uy * tr) * viewport.zoom + viewport.y;
+  const strokeColor = isDark ? "#EEEEEE" : "#393E46";
+
+  return (
+    <svg
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-30 h-full w-full overflow-visible"
+    >
+      <line
+        x1={sx}
+        y1={sy}
+        x2={tx}
+        y2={ty}
+        stroke={strokeColor}
+        strokeWidth={tgtNode ? 2.4 : 1.8}
+        strokeDasharray={tgtNode ? undefined : "5 5"}
+        strokeLinecap="round"
+      />
+      {tgtNode && (
+        <circle
+          cx={tcx * viewport.zoom + viewport.x}
+          cy={tcy * viewport.zoom + viewport.y}
+          r={(getCircleRadiusPx(tgtNode.type) + 6) * viewport.zoom}
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth={1.8}
+          strokeOpacity={0.55}
+        />
+      )}
+    </svg>
+  );
+}
+
 function SkillTreeCanvasInner() {
   const { fitView, setCenter, getZoom, screenToFlowPosition } = useReactFlow();
-  const viewport = useViewport();
 
   const activeBoard = useBoardStore((s) => s.activeBoard);
   const storeNodes = useBoardStore((s) => s.nodes);
@@ -92,10 +169,13 @@ function SkillTreeCanvasInner() {
   const [rfNodes, setRfNodes] = useState<SkillFlowNode[]>([]);
   const [rfEdges, setRfEdges] = useState<PrerequisiteFlowEdge[]>([]);
   const [draftLine, setDraftLine] = useState<DraftConnectionLine | null>(null);
+  const [isRotateKeyHeld, setIsRotateKeyHeld] = useState(false);
 
+  const canvasContainerRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
   const isCameraAnimatingRef = useRef(false);
   const hoverDwellTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cameraCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastBoardIdRef = useRef<string | null>(null);
 
@@ -127,8 +207,8 @@ function SkillTreeCanvasInner() {
     [storeNodes, getZoom, setCenter],
   );
 
-  // Precompute upcoming trails map & total downstream counts per node
-  const { upcomingByNodeId, downstreamTotalByNodeId, upcomingTargetSet } = useMemo(() => {
+  // Precompute upcoming trails map & total downstream counts per node (independent of hover/selection)
+  const { upcomingByNodeId, downstreamTotalByNodeId } = useMemo(() => {
     const nodeMap = new Map(storeNodes.map((n) => [n.id, n]));
     const upcomingMap = new Map<string, UpcomingTrailPreview[]>();
 
@@ -173,19 +253,21 @@ function SkillTreeCanvasInner() {
       totalMap.set(n.id, visited.size - 1);
     }
 
-    const activeTargets = new Set<string>(
-      activeFocusNodeId ? (upcomingMap.get(activeFocusNodeId) ?? []).map((u) => u.id) : [],
-    );
-
-    // Ensure leverage helper stays exercised if needed
     void computeDownstreamLeverage;
 
     return {
       upcomingByNodeId: upcomingMap,
       downstreamTotalByNodeId: totalMap,
-      upcomingTargetSet: activeTargets,
     };
-  }, [storeNodes, storeEdges, evaluation.evaluations, activeFocusNodeId]);
+  }, [storeNodes, storeEdges, evaluation.evaluations]);
+
+  const upcomingTargetSet = useMemo(
+    () =>
+      new Set<string>(
+        activeFocusNodeId ? (upcomingByNodeId.get(activeFocusNodeId) ?? []).map((u) => u.id) : [],
+      ),
+    [upcomingByNodeId, activeFocusNodeId],
+  );
 
   const cycleSet = useMemo(
     () => new Set(rejectedCycleFeedback?.cycleNodeIds ?? []),
@@ -352,6 +434,10 @@ function SkillTreeCanvasInner() {
 
   const handleNodeMouseEnter: NodeMouseHandler<SkillFlowNode> = useCallback(
     (_event, node) => {
+      if (hoverLeaveTimerRef.current) {
+        clearTimeout(hoverLeaveTimerRef.current);
+        hoverLeaveTimerRef.current = null;
+      }
       setHoveredNode(node.id);
       if (hoverDwellTimerRef.current) {
         clearTimeout(hoverDwellTimerRef.current);
@@ -369,17 +455,118 @@ function SkillTreeCanvasInner() {
     [autoCenterOnHover, selectNode, centerOnNodeSmoothly, setHoveredNode],
   );
 
-  const handleNodeMouseLeave: NodeMouseHandler<SkillFlowNode> = useCallback(() => {
-    if (hoverDwellTimerRef.current) {
-      clearTimeout(hoverDwellTimerRef.current);
-      hoverDwellTimerRef.current = null;
-    }
-    setHoveredNode(null);
-  }, [setHoveredNode]);
+  const handleNodeMouseLeave: NodeMouseHandler<SkillFlowNode> = useCallback(
+    (_event, node) => {
+      if (hoverDwellTimerRef.current) {
+        clearTimeout(hoverDwellTimerRef.current);
+        hoverDwellTimerRef.current = null;
+      }
+      if (hoverLeaveTimerRef.current) {
+        clearTimeout(hoverLeaveTimerRef.current);
+      }
+      hoverLeaveTimerRef.current = setTimeout(() => {
+        if (useUiStore.getState().hoveredNodeId === node.id) {
+          setHoveredNode(null);
+        }
+      }, 150);
+    },
+    [setHoveredNode],
+  );
 
   const handleFitView = useCallback(() => {
     void fitView({ padding: 0.24, maxZoom: 1.1, duration: 300 });
   }, [fitView]);
+
+  // Hold "R" + drag anywhere on the canvas to rotate all nodes around the map centroid
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "r") {
+        setIsRotateKeyHeld(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === "r") {
+        setIsRotateKeyHeld(false);
+      }
+    };
+    const onBlur = () => setIsRotateKeyHeld(false);
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  const handleRotatePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!isRotateKeyHeld || e.button !== 0 || storeNodes.length === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      // Compute centroid in flow coordinates
+      let sumX = 0;
+      let sumY = 0;
+      for (const n of storeNodes) {
+        sumX += n.positionX;
+        sumY += n.positionY;
+      }
+      const cx = sumX / storeNodes.length;
+      const cy = sumY / storeNodes.length;
+
+      const rect = canvasContainerRef.current?.getBoundingClientRect();
+      const pivotClientX = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
+      const pivotClientY = rect ? rect.top + rect.height / 2 : window.innerHeight / 2;
+      const startAngle = Math.atan2(e.clientY - pivotClientY, e.clientX - pivotClientX);
+
+      const snapshot = storeNodes.map((n) => ({ id: n.id, x: n.positionX, y: n.positionY }));
+      let latestPositions: Record<string, { x: number; y: number }> = {};
+
+      isDraggingRef.current = true;
+
+      const onMove = (ev: PointerEvent) => {
+        const currAngle = Math.atan2(ev.clientY - pivotClientY, ev.clientX - pivotClientX);
+        const theta = currAngle - startAngle;
+        const cos = Math.cos(theta);
+        const sin = Math.sin(theta);
+
+        const nextPos: Record<string, { x: number; y: number }> = {};
+        for (const item of snapshot) {
+          const dx = item.x - cx;
+          const dy = item.y - cy;
+          nextPos[item.id] = {
+            x: cx + dx * cos - dy * sin,
+            y: cy + dx * sin + dy * cos,
+          };
+        }
+        latestPositions = nextPos;
+        setRfNodes((prev) =>
+          prev.map((rn) => {
+            const p = nextPos[rn.id];
+            return p ? { ...rn, position: p } : rn;
+          }),
+        );
+      };
+
+      const onUp = () => {
+        isDraggingRef.current = false;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        if (Object.keys(latestPositions).length > 0) {
+          commitNodePositions(latestPositions);
+        }
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp, { once: true });
+    },
+    [isRotateKeyHeld, storeNodes, commitNodePositions],
+  );
 
   // Hold "+" to drag-connect to another node (with snap), or quick-click "+" to branch child
   useEffect(() => {
@@ -457,7 +644,20 @@ function SkillTreeCanvasInner() {
   const isDark = theme === "dark";
 
   return (
-    <div className="relative h-full w-full flex-1 overflow-hidden bg-[#F7F7F7] transition-colors duration-200 dark:bg-[#22252A]">
+    <div
+      ref={canvasContainerRef}
+      onPointerDownCapture={handleRotatePointerDown}
+      className={`relative h-full w-full flex-1 overflow-hidden bg-[#F7F7F7] transition-colors duration-200 dark:bg-[#22252A] ${
+        isRotateKeyHeld ? "cursor-crosshair" : ""
+      }`}
+    >
+      {/* Rotate Mode Pill Indicator */}
+      {isRotateKeyHeld && (
+        <div className="animate-pill-enter pointer-events-none absolute left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-[#393E46]/15 bg-white/95 px-3.5 py-1.5 text-[12px] font-medium text-[#393E46] shadow-[0_8px_24px_rgba(57,62,70,0.12)] backdrop-blur-md dark:border-[#F7F7F7]/15 dark:bg-[#2B2F36]/95 dark:text-[#F7F7F7]">
+          <RotateCw className="h-3.5 w-3.5 text-[#929AAB]" />
+          <span>Drag to rotate map</span>
+        </div>
+      )}
       {/* Cycle Detection Alert Banner */}
       {rejectedCycleFeedback && (
         <div className="animate-pill-enter pointer-events-none absolute left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-red-500/25 bg-white/95 px-3.5 py-2 text-[12.5px] font-medium text-red-700 shadow-[0_8px_24px_rgba(57,62,70,0.12)] backdrop-blur-md dark:border-red-400/30 dark:bg-[#2B2F36]/95 dark:text-red-300">
@@ -590,77 +790,23 @@ function SkillTreeCanvasInner() {
         nodesConnectable={isEditMode}
         selectionOnDrag={isEditMode}
         selectionMode={SelectionMode.Partial}
-        panOnDrag={isEditMode ? [1] : [0, 1]}
+        panOnDrag={isEditMode ? PAN_EDIT_BUTTONS : PAN_VIEW_BUTTONS}
         zoomOnDoubleClick={false}
         snapToGrid={isEditMode && snapToGrid}
-        snapGrid={[28, 28]}
-        multiSelectionKeyCode={isEditMode ? ["Shift", "Control", "Meta"] : null}
+        snapGrid={SNAP_GRID}
+        multiSelectionKeyCode={isEditMode ? MULTI_SELECT_KEYS : null}
         onlyRenderVisibleElements
         minZoom={0.22}
         maxZoom={1.9}
         fitView
-        fitViewOptions={{ padding: 0.24, maxZoom: 1.05 }}
-        deleteKeyCode={isEditMode ? ["Delete"] : null}
-        proOptions={{ hideAttribution: false }}
+        fitViewOptions={FIT_VIEW_OPTIONS}
+        deleteKeyCode={isEditMode ? DELETE_KEYS : null}
+        proOptions={PRO_OPTIONS}
       >
         {/* Live Hold-"+" Drag-to-Connect Preview Line */}
-        {draftLine &&
-          (() => {
-            const srcNode = storeNodes.find((n) => n.id === draftLine.sourceNodeId);
-            if (!srcNode) return null;
-            const scx = srcNode.positionX + NODE_ANCHOR_HALF;
-            const scy = srcNode.positionY + NODE_ANCHOR_HALF;
-            const tgtNode = draftLine.snappedTargetId
-              ? storeNodes.find((n) => n.id === draftLine.snappedTargetId)
-              : null;
-
-            const tcx = tgtNode ? tgtNode.positionX + NODE_ANCHOR_HALF : draftLine.flowX;
-            const tcy = tgtNode ? tgtNode.positionY + NODE_ANCHOR_HALF : draftLine.flowY;
-            const dx = tcx - scx;
-            const dy = tcy - scy;
-            const dist = Math.hypot(dx, dy);
-            if (dist < 1) return null;
-
-            const ux = dx / dist;
-            const uy = dy / dist;
-            const sr = getCircleRadiusPx(srcNode.type) + 2;
-            const tr = tgtNode ? getCircleRadiusPx(tgtNode.type) + 2 : 0;
-
-            const sx = (scx + ux * sr) * viewport.zoom + viewport.x;
-            const sy = (scy + uy * sr) * viewport.zoom + viewport.y;
-            const tx = (tcx - ux * tr) * viewport.zoom + viewport.x;
-            const ty = (tcy - uy * tr) * viewport.zoom + viewport.y;
-            const strokeColor = isDark ? "#EEEEEE" : "#393E46";
-
-            return (
-              <svg
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 z-30 h-full w-full overflow-visible"
-              >
-                <line
-                  x1={sx}
-                  y1={sy}
-                  x2={tx}
-                  y2={ty}
-                  stroke={strokeColor}
-                  strokeWidth={tgtNode ? 2.4 : 1.8}
-                  strokeDasharray={tgtNode ? undefined : "5 5"}
-                  strokeLinecap="round"
-                />
-                {tgtNode && (
-                  <circle
-                    cx={tcx * viewport.zoom + viewport.x}
-                    cy={tcy * viewport.zoom + viewport.y}
-                    r={(getCircleRadiusPx(tgtNode.type) + 6) * viewport.zoom}
-                    fill="none"
-                    stroke={strokeColor}
-                    strokeWidth={1.8}
-                    strokeOpacity={0.55}
-                  />
-                )}
-              </svg>
-            );
-          })()}
+        {draftLine && (
+          <DraftLineOverlay draftLine={draftLine} storeNodes={storeNodes} isDark={isDark} />
+        )}
         <Background
           id="minor-grid"
           variant={BackgroundVariant.Lines}

@@ -53,6 +53,7 @@ export function exportBoardToPortableJson(
         imageUrl: n.imageUrl ?? null,
         showImageAsNode: n.showImageAsNode ?? false,
         imageSize: n.imageSize ?? 76,
+        nodeSize: n.nodeSize,
         positionX: Math.round(n.positionX),
         positionY: Math.round(n.positionY),
         unlockMode: n.unlockMode,
@@ -116,6 +117,7 @@ export function sanitizeAndInstantiatePortableBoard(rawInput: unknown): Imported
       imageUrl: n.imageUrl ?? null,
       showImageAsNode: n.showImageAsNode ?? false,
       imageSize: n.imageSize ?? 76,
+      nodeSize: n.nodeSize,
       positionX: n.positionX ?? (index % 4) * 280,
       positionY: n.positionY ?? Math.floor(index / 4) * 160,
       unlockMode: n.unlockMode,
@@ -163,9 +165,11 @@ export function sanitizeAndInstantiatePortableBoard(rawInput: unknown): Imported
     description: parsed.board.description,
     icon: parsed.board.icon,
     layoutDirection: parsed.board.layoutDirection,
+    customPositions: undefined,
     viewport: { x: 0, y: 0, zoom: 0.9 },
     createdAt: now,
     updatedAt: now,
+    archivedAt: null,
     deletedAt: null,
   };
 
