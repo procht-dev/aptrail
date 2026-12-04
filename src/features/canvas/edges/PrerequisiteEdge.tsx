@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComputedState, EdgeKind, NodeType, UnlockMode } from "@/core/dag/types";
+import type { ComputedState, EdgeKind, UnlockMode } from "@/core/dag/types";
 import { useBoardStore } from "@/store/board-store";
 import { useUiStore } from "@/store/ui-store";
 import {
@@ -12,7 +12,8 @@ import {
   useInternalNode,
 } from "@xyflow/react";
 import { X } from "lucide-react";
-import { memo } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import { NODE_ANCHOR_HALF, getNodeBoundaryDistance } from "../node-geometry";
 import type { SkillFlowNode } from "../nodes/SkillNodeCard";
 
 export interface PrerequisiteEdgeData extends Record<string, unknown> {
@@ -20,19 +21,10 @@ export interface PrerequisiteEdgeData extends Record<string, unknown> {
   sourceState: ComputedState;
   targetUnlockMode: UnlockMode;
   isIlluminated: boolean;
-  isUpcomingHighlight: boolean;
   isPulsing: boolean;
 }
 
 export type PrerequisiteFlowEdge = Edge<PrerequisiteEdgeData, "prerequisiteEdge">;
-
-const NODE_CONTAINER_HALF = 28; // Half of 56x56 SkillNodeCard anchor (aligns to 28px grid intersections)
-
-function getCircleRadiusPx(type?: NodeType): number {
-  if (type === "root") return 31;
-  if (type === "domain" || type === "milestone") return 27;
-  return 23;
-}
 
 function PrerequisiteEdgeComponent({
   id,
@@ -48,7 +40,38 @@ function PrerequisiteEdgeComponent({
   const deleteEdge = useBoardStore((s) => s.deleteEdge);
   const isEditMode = useUiStore((s) => s.isEditMode);
   const theme = useUiStore((s) => s.theme);
+  const isUpcomingHighlight = useUiStore(
+    (s) => data?.edgeKind === "prerequisite" && (s.hoveredNodeId ?? s.selectedNodeId) === source,
+  );
   const isDark = theme === "dark";
+  const [isEdgeHovered, setIsEdgeHovered] = useState(false);
+  const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleEdgeEnter = () => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+    setIsEdgeHovered(true);
+  };
+
+  useEffect(
+    () => () => {
+      if (leaveTimerRef.current) {
+        clearTimeout(leaveTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const handleEdgeLeave = () => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+    }
+    leaveTimerRef.current = setTimeout(() => {
+      setIsEdgeHovered(false);
+    }, 160);
+  };
 
   const sourceInternal = useInternalNode<SkillFlowNode>(source);
   const targetInternal = useInternalNode<SkillFlowNode>(target);
@@ -60,10 +83,10 @@ function PrerequisiteEdgeComponent({
   let ty = targetY;
 
   if (sourceInternal && targetInternal) {
-    const scx = sourceInternal.internals.positionAbsolute.x + NODE_CONTAINER_HALF;
-    const scy = sourceInternal.internals.positionAbsolute.y + NODE_CONTAINER_HALF;
-    const tcx = targetInternal.internals.positionAbsolute.x + NODE_CONTAINER_HALF;
-    const tcy = targetInternal.internals.positionAbsolute.y + NODE_CONTAINER_HALF;
+    const scx = sourceInternal.internals.positionAbsolute.x + NODE_ANCHOR_HALF;
+    const scy = sourceInternal.internals.positionAbsolute.y + NODE_ANCHOR_HALF;
+    const tcx = targetInternal.internals.positionAbsolute.x + NODE_ANCHOR_HALF;
+    const tcy = targetInternal.internals.positionAbsolute.y + NODE_ANCHOR_HALF;
 
     const dx = tcx - scx;
     const dy = tcy - scy;
@@ -74,19 +97,8 @@ function PrerequisiteEdgeComponent({
       const uy = dy / dist;
       const sourceNode = sourceInternal.data?.trailNode;
       const targetNode = targetInternal.data?.trailNode;
-      const getBoundaryDist = (n: typeof sourceNode): number => {
-        if (n?.imageUrl && n?.showImageAsNode) {
-          const half = Math.max(48, Math.min(220, n.imageSize ?? 76)) / 2 + 2;
-          const denom = Math.max(Math.abs(ux), Math.abs(uy), 0.001);
-          return half / denom;
-        }
-        const diam = n?.nodeSize
-          ? Math.max(36, Math.min(140, n.nodeSize))
-          : getCircleRadiusPx(n?.type) * 2;
-        return diam / 2 + 2;
-      };
-      const sourceR = getBoundaryDist(sourceNode);
-      const targetR = getBoundaryDist(targetNode);
+      const sourceR = getNodeBoundaryDistance(sourceNode, ux, uy);
+      const targetR = getNodeBoundaryDistance(targetNode, ux, uy);
 
       sx = scx + ux * sourceR;
       sy = scy + uy * sourceR;
@@ -104,10 +116,11 @@ function PrerequisiteEdgeComponent({
 
   const isSynergy = data?.edgeKind === "synergy";
   const isIlluminated = Boolean(data?.isIlluminated) && !isSynergy;
-  const isUpcomingHighlight = Boolean(data?.isUpcomingHighlight);
   const isOptionalGate = data?.targetUnlockMode === "ANY" || data?.targetUnlockMode === "THRESHOLD";
 
   const activeStroke = isDark ? "#EEEEEE" : "#393E46";
+
+  const showRemoveBtn = isEditMode && (selected || isEdgeHovered);
 
   const baseColor = isUpcomingHighlight
     ? activeStroke
@@ -115,7 +128,7 @@ function PrerequisiteEdgeComponent({
       ? "rgba(146, 154, 171, 0.45)"
       : isIlluminated
         ? activeStroke
-        : selected
+        : selected || (isEditMode && isEdgeHovered)
           ? activeStroke
           : isDark
             ? "rgba(146, 154, 171, 0.42)"
@@ -146,11 +159,29 @@ function PrerequisiteEdgeComponent({
         path={edgePath}
         style={{
           stroke: baseColor,
-          strokeWidth: isUpcomingHighlight ? 2.2 : isIlluminated ? 1.9 : selected ? 1.9 : 1.45,
+          strokeWidth: isUpcomingHighlight
+            ? 2.2
+            : isIlluminated || selected || (isEditMode && isEdgeHovered)
+              ? 1.9
+              : 1.45,
           strokeDasharray,
           transition: "stroke 200ms ease, stroke-width 180ms ease",
         }}
       />
+
+      {/* Wide invisible hit target so hovering any edge in Edit mode reliably reveals "X" */}
+      {isEditMode && (
+        <path
+          d={edgePath}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={22}
+          style={{ pointerEvents: "stroke" }}
+          className="cursor-pointer"
+          onMouseEnter={handleEdgeEnter}
+          onMouseLeave={handleEdgeLeave}
+        />
+      )}
 
       {/* Minimalist directional pulse on unlock or hover */}
       {(data?.isPulsing || isUpcomingHighlight) && (
@@ -164,9 +195,11 @@ function PrerequisiteEdgeComponent({
         />
       )}
 
-      {selected && isEditMode && (
+      {showRemoveBtn && (
         <EdgeLabelRenderer>
           <div
+            onMouseEnter={handleEdgeEnter}
+            onMouseLeave={handleEdgeLeave}
             style={{
               position: "absolute",
               transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
@@ -182,7 +215,7 @@ function PrerequisiteEdgeComponent({
               }}
               title="Remove connection"
               aria-label="Remove connection"
-              className="flex h-6 w-6 items-center justify-center rounded-full border border-[#393E46]/20 bg-white text-[#393E46] shadow-[0_4px_12px_rgba(57,62,70,0.14)] hover:border-red-500/40 hover:bg-red-50 hover:text-red-600 dark:border-[#F7F7F7]/18 dark:bg-[#2B2F36] dark:text-[#F7F7F7] dark:hover:bg-red-950/60 dark:hover:text-red-300"
+              className="btn-press flex h-6 w-6 items-center justify-center rounded-full border border-ink/20 bg-card text-ink shadow-[0_4px_12px_rgba(0,0,0,0.16)] hover:border-red-500/40 hover:bg-red-50 hover:text-red-600 dark:bg-panel dark:hover:bg-red-950/60 dark:hover:text-red-300"
             >
               <X className="h-3.5 w-3.5" />
             </button>

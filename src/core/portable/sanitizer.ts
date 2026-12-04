@@ -1,7 +1,12 @@
 import { canCreateEdge } from "../dag/cycle-detection";
-import type { MetricConfig, TrailBoard, TrailEdge, TrailNode } from "../dag/types";
+import type { MetricConfig, TrailBoard, TrailEdge, TrailNode, TrailTextBox } from "../dag/types";
 import { createUlid } from "../ulid";
-import { type AptrailPortableDocument, AptrailPortableSchema } from "./schema";
+import {
+  type AptrailPortableDocument,
+  AptrailPortableSchema,
+  isSafeHttpUrl,
+  isSafeImageUrl,
+} from "./schema";
 
 export function exportBoardToPortableJson(
   board: TrailBoard,
@@ -45,6 +50,7 @@ export function exportBoardToPortableJson(
       return {
         id: n.id,
         type: n.type,
+        customLabel: n.customLabel ?? "",
         title: n.title,
         summary: n.summary,
         notesMd: n.notesMd,
@@ -72,6 +78,15 @@ export function exportBoardToPortableJson(
       targetNodeId: e.targetNodeId,
       edgeKind: e.edgeKind,
       label: e.label,
+    })),
+    textBoxes: (board.textBoxes ?? []).map((tb) => ({
+      id: tb.id,
+      text: tb.text,
+      positionX: Math.round(tb.positionX),
+      positionY: Math.round(tb.positionY),
+      width: Math.round(tb.width),
+      height: tb.height !== undefined ? Math.round(tb.height) : undefined,
+      fontSize: tb.fontSize ?? "md",
     })),
   };
 }
@@ -109,12 +124,13 @@ export function sanitizeAndInstantiatePortableBoard(rawInput: unknown): Imported
       id: idMap.get(n.id)!,
       boardId,
       type: n.type,
+      customLabel: n.customLabel ?? "",
       title: n.title,
       summary: n.summary,
       notesMd: n.notesMd,
       iconName: n.iconName ?? null,
-      iconImageUrl: n.iconImageUrl ?? null,
-      imageUrl: n.imageUrl ?? null,
+      iconImageUrl: n.iconImageUrl && isSafeImageUrl(n.iconImageUrl) ? n.iconImageUrl : null,
+      imageUrl: n.imageUrl && isSafeImageUrl(n.imageUrl) ? n.imageUrl : null,
       showImageAsNode: n.showImageAsNode ?? false,
       imageSize: n.imageSize ?? 76,
       nodeSize: n.nodeSize,
@@ -125,7 +141,7 @@ export function sanitizeAndInstantiatePortableBoard(rawInput: unknown): Imported
       manualStatus: n.manualStatus,
       forceUnlocked: n.forceUnlocked,
       metricConfig: n.metricConfig,
-      resources: n.resources,
+      resources: n.resources.filter((r) => isSafeHttpUrl(r.url)),
       xpWeight: n.xpWeight,
       completedAt: n.completedAt,
       updatedAt: now,
@@ -159,6 +175,17 @@ export function sanitizeAndInstantiatePortableBoard(rawInput: unknown): Imported
     });
   }
 
+  const textBoxes: TrailTextBox[] = (parsed.textBoxes ?? []).map((tb) => ({
+    id: createUlid(),
+    text: tb.text,
+    positionX: tb.positionX,
+    positionY: tb.positionY,
+    width: tb.width,
+    height: tb.height,
+    fontSize: tb.fontSize ?? "md",
+    updatedAt: now,
+  }));
+
   const board: TrailBoard = {
     id: boardId,
     title: parsed.board.title,
@@ -166,6 +193,7 @@ export function sanitizeAndInstantiatePortableBoard(rawInput: unknown): Imported
     icon: parsed.board.icon,
     layoutDirection: parsed.board.layoutDirection,
     customPositions: undefined,
+    textBoxes,
     viewport: { x: 0, y: 0, zoom: 0.9 },
     createdAt: now,
     updatedAt: now,

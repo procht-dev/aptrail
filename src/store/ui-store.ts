@@ -1,7 +1,6 @@
 import { create } from "zustand";
 
-export type ActiveViewMode = "canvas" | "quests";
-export type ZoomTier = "macro" | "standard" | "detail";
+export type ActiveViewMode = "canvas" | "quests" | "settings";
 export type ThemeMode = "light" | "dark";
 
 const THEME_STORAGE_KEY = "aptrail-theme";
@@ -11,6 +10,10 @@ function applyThemeToDocument(theme: ThemeMode) {
   const root = document.documentElement;
   root.classList.toggle("dark", theme === "dark");
   root.setAttribute("data-theme", theme);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute("content", theme === "dark" ? "#22252A" : "#F7F7F7");
+  }
 }
 
 interface RejectedCycleFeedback {
@@ -40,19 +43,19 @@ interface UiState {
   hoveredNodeId: string | null;
   isInspectorOpen: boolean;
   isSidebarOpen: boolean;
-  isAddSkillModalOpen: boolean;
   isNewGoalModalOpen: boolean;
   isEditMode: boolean;
   snapToGrid: boolean;
   doubleClickToProgress: boolean;
   autoCenterOnHover: boolean;
-  zoomTier: ZoomTier;
   isLauncherOpen: boolean;
   isCommandOpen: boolean;
   focusCanvasRequest: { nodeId: string; nonce: number } | null;
   rejectedCycleFeedback: RejectedCycleFeedback | null;
   confirmDialog: ConfirmDialogRequest | null;
   plusDragSession: PlusDragSession | null;
+  editingTextBoxId: string | null;
+  storageError: string | null;
 
   setActiveView: (view: ActiveViewMode) => void;
   hydrateTheme: () => void;
@@ -63,14 +66,12 @@ interface UiState {
   setInspectorOpen: (open: boolean) => void;
   setSidebarOpen: (open: boolean) => void;
   toggleSidebar: () => void;
-  setAddSkillModalOpen: (open: boolean) => void;
   setNewGoalModalOpen: (open: boolean) => void;
   setEditMode: (edit: boolean) => void;
   toggleEditMode: () => void;
   toggleSnapToGrid: () => void;
   toggleDoubleClickToProgress: () => void;
   toggleAutoCenterOnHover: () => void;
-  setZoomFromViewportScale: (zoom: number) => void;
   setLauncherOpen: (open: boolean) => void;
   setCommandOpen: (open: boolean) => void;
   requestLocateOnCanvas: (nodeId: string, openInspector?: boolean) => void;
@@ -80,12 +81,9 @@ interface UiState {
   closeConfirm: () => void;
   startPlusDrag: (session: PlusDragSession) => void;
   clearPlusDrag: () => void;
-}
-
-export function quantizeZoomTier(zoom: number): ZoomTier {
-  if (zoom < 0.45) return "macro";
-  if (zoom > 1.15) return "detail";
-  return "standard";
+  setEditingTextBoxId: (id: string | null) => void;
+  setStorageError: (message: string | null) => void;
+  clearStorageError: () => void;
 }
 
 export const useUiStore = create<UiState>((set, get) => ({
@@ -95,19 +93,19 @@ export const useUiStore = create<UiState>((set, get) => ({
   hoveredNodeId: null,
   isInspectorOpen: false,
   isSidebarOpen: true,
-  isAddSkillModalOpen: false,
   isNewGoalModalOpen: false,
   isEditMode: false,
   snapToGrid: true,
   doubleClickToProgress: true,
   autoCenterOnHover: true,
-  zoomTier: "standard",
   isLauncherOpen: false,
   isCommandOpen: false,
   focusCanvasRequest: null,
   rejectedCycleFeedback: null,
   confirmDialog: null,
   plusDragSession: null,
+  editingTextBoxId: null,
+  storageError: null,
 
   setActiveView: (view) => set({ activeView: view }),
 
@@ -146,20 +144,20 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   toggleSidebar: () => set((s) => ({ isSidebarOpen: !s.isSidebarOpen })),
 
-  setAddSkillModalOpen: (open) => set({ isAddSkillModalOpen: open }),
-
   setNewGoalModalOpen: (open) => set({ isNewGoalModalOpen: open }),
 
   setEditMode: (edit) =>
     set((s) => ({
       isEditMode: edit,
       isInspectorOpen: edit ? s.isInspectorOpen : false,
+      editingTextBoxId: edit ? s.editingTextBoxId : null,
     })),
 
   toggleEditMode: () =>
     set((s) => ({
       isEditMode: !s.isEditMode,
       isInspectorOpen: !s.isEditMode ? s.isInspectorOpen : false,
+      editingTextBoxId: !s.isEditMode ? s.editingTextBoxId : null,
     })),
 
   toggleSnapToGrid: () => set((s) => ({ snapToGrid: !s.snapToGrid })),
@@ -168,13 +166,6 @@ export const useUiStore = create<UiState>((set, get) => ({
     set((s) => ({ doubleClickToProgress: !s.doubleClickToProgress })),
 
   toggleAutoCenterOnHover: () => set((s) => ({ autoCenterOnHover: !s.autoCenterOnHover })),
-
-  setZoomFromViewportScale: (zoom) => {
-    const nextTier = quantizeZoomTier(zoom);
-    if (nextTier !== get().zoomTier) {
-      set({ zoomTier: nextTier });
-    }
-  },
 
   setLauncherOpen: (open) => set({ isLauncherOpen: open }),
 
@@ -207,4 +198,10 @@ export const useUiStore = create<UiState>((set, get) => ({
   startPlusDrag: (session) => set({ plusDragSession: session }),
 
   clearPlusDrag: () => set({ plusDragSession: null }),
+
+  setEditingTextBoxId: (id) => set({ editingTextBoxId: id }),
+
+  setStorageError: (message) => set({ storageError: message }),
+
+  clearStorageError: () => set({ storageError: null }),
 }));

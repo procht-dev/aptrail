@@ -4,9 +4,10 @@ import { SkillTreeCanvas } from "@/features/canvas/SkillTreeCanvas";
 import { CommandMenu } from "@/features/command-palette/CommandMenu";
 import { NodeInspector } from "@/features/inspector/NodeInspector";
 import { ActiveQuestsView } from "@/features/quests/ActiveQuestsView";
+import { SettingsPlaceholderView } from "@/features/settings/SettingsPlaceholderView";
 import { NewGoalModal } from "@/features/sidebar/NewGoalModal";
 import { SkillsSidebar } from "@/features/sidebar/SkillsSidebar";
-import { useBoardStore } from "@/store/board-store";
+import { flushPendingPersistence, useBoardStore } from "@/store/board-store";
 import { useUiStore } from "@/store/ui-store";
 import { useCallback, useEffect } from "react";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -20,7 +21,6 @@ export function AptrailWorkspace() {
   const nodes = useBoardStore((s) => s.nodes);
   const edges = useBoardStore((s) => s.edges);
   const exportActiveBoardJson = useBoardStore((s) => s.exportActiveBoardJson);
-  const spawnChildNode = useBoardStore((s) => s.spawnChildNode);
   const toggleNodeCompletion = useBoardStore((s) => s.toggleNodeCompletion);
   const undo = useBoardStore((s) => s.undo);
   const redo = useBoardStore((s) => s.redo);
@@ -41,11 +41,24 @@ export function AptrailWorkspace() {
   const setLauncherOpen = useUiStore((s) => s.setLauncherOpen);
   const confirmDialog = useUiStore((s) => s.confirmDialog);
   const closeConfirm = useUiStore((s) => s.closeConfirm);
+  const storageError = useUiStore((s) => s.storageError);
+  const clearStorageError = useUiStore((s) => s.clearStorageError);
   const requestLocateOnCanvas = useUiStore((s) => s.requestLocateOnCanvas);
 
   useEffect(() => {
     hydrateTheme();
     void hydrate();
+
+    const handleFlush = () => {
+      void flushPendingPersistence();
+    };
+    window.addEventListener("pagehide", handleFlush);
+    window.addEventListener("beforeunload", handleFlush);
+    return () => {
+      window.removeEventListener("pagehide", handleFlush);
+      window.removeEventListener("beforeunload", handleFlush);
+      void flushPendingPersistence();
+    };
   }, [hydrate, hydrateTheme]);
 
   const handleExportJson = useCallback(() => {
@@ -100,8 +113,20 @@ export function AptrailWorkspace() {
         }
       }
 
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        targetEl?.isContentEditable
+      ) {
+        return;
+      }
+
+      const anyModalOpen =
+        Boolean(confirmDialog) || isCommandOpen || isNewGoalModalOpen || isLauncherOpen;
+      if (anyModalOpen) return;
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -122,10 +147,6 @@ export function AptrailWorkspace() {
       } else if ((key === "e" || key === "i") && selectedNodeId && isEditMode) {
         e.preventDefault();
         setInspectorOpen(!isInspectorOpen);
-      } else if (key === "c" && selectedNodeId && isEditMode) {
-        e.preventDefault();
-        const childId = spawnChildNode(selectedNodeId);
-        if (childId) requestLocateOnCanvas(childId, true);
       } else if (key === "x" && selectedNodeId) {
         e.preventDefault();
         toggleNodeCompletion(selectedNodeId);
@@ -194,7 +215,6 @@ export function AptrailWorkspace() {
     selectedNodeId,
     selectNode,
     setActiveView,
-    spawnChildNode,
     toggleNodeCompletion,
     undo,
     redo,
@@ -205,24 +225,54 @@ export function AptrailWorkspace() {
 
   if (!isHydrated) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-[#F7F7F7] text-[13.5px] font-medium text-[#929AAB] dark:bg-[#22252A]">
+      <div className="flex h-screen w-screen items-center justify-center bg-canvas text-[13px] font-medium text-muted">
         Loading workspace...
       </div>
     );
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#F7F7F7] text-[#393E46] transition-colors duration-200 dark:bg-[#22252A] dark:text-[#F7F7F7]">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-ink transition-colors duration-200">
       <WorkspaceHeader onExportJson={handleExportJson} />
+
+      {storageError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 border-b border-red-500/20 bg-red-50 px-4 py-2 text-xs font-medium text-red-700 dark:border-red-400/20 dark:bg-red-950/50 dark:text-red-300"
+        >
+          <span className="truncate">{storageError}</span>
+          <button
+            type="button"
+            onClick={clearStorageError}
+            className="btn-press shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold hover:bg-red-100 dark:hover:bg-red-900/50"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
         <SkillsSidebar />
         <div
-          key={`${activeView}-${activeBoard?.id ?? "none"}`}
-          className="animate-view-enter relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+          key={activeBoard?.id ?? "none"}
+          className={
+            activeView === "canvas"
+              ? "relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+              : "hidden"
+          }
         >
-          {activeView === "canvas" ? <SkillTreeCanvas /> : <ActiveQuestsView />}
+          <SkillTreeCanvas />
         </div>
+        {activeView === "quests" && (
+          <div className="animate-view-enter relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            <ActiveQuestsView />
+          </div>
+        )}
+        {activeView === "settings" && (
+          <div className="animate-view-enter relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            <SettingsPlaceholderView />
+          </div>
+        )}
         <NodeInspector />
       </main>
 

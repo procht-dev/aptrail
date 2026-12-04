@@ -1,4 +1,5 @@
 import { canCreateEdge } from "@/core/dag/cycle-detection";
+import { buildCustomPositionsFromNodes, buildGraphPersistenceDelta } from "@/core/dag/history-diff";
 import type {
   EdgeKind,
   GraphEvaluationResult,
@@ -10,14 +11,15 @@ import type {
   TrailBoard,
   TrailEdge,
   TrailNode,
+  TrailTextBox,
 } from "@/core/dag/types";
 import { evaluateGraph } from "@/core/dag/unlock-engine";
 import {
   exportBoardToPortableJson,
   sanitizeAndInstantiatePortableBoard,
 } from "@/core/portable/sanitizer";
+import { isSafeHttpUrl } from "@/core/portable/schema";
 import { createUlid } from "@/core/ulid";
-import { STARTER_TEMPLATES } from "@/features/templates/starter-seeds";
 import {
   type TreeStructureId,
   buildTreeStructureDocument,
@@ -36,9 +38,90 @@ import { computeAutoLayoutPositions } from "@/workers/layout-graph";
 import { create } from "zustand";
 import { useUiStore } from "./ui-store";
 
+let switchBoardSeq = 0;
+let unlockPulseTimer: ReturnType<typeof setTimeout> | null = null;
+
+const pendingNodeWrites = new Map<
+  string,
+  { boardId: string; node: TrailNode; timer: ReturnType<typeof setTimeout> }
+>();
+let pendingBoardMetaWrite: {
+  board: TrailBoard;
+  timer: ReturnType<typeof setTimeout>;
+} | null = null;
+
+function runSafePersist(promise: Promise<unknown>, context: string) {
+  void promise.catch((err) => {
+    const detail = err instanceof Error ? err.message : "Local storage write failed";
+    useUiStore.getState().setStorageError(`Could not save ${context}: ${detail}`);
+  });
+}
+
+function clearPendingDebounceForBoard(boardId?: string) {
+  for (const [key, entry] of pendingNodeWrites) {
+    if (!boardId || entry.boardId === boardId) {
+      clearTimeout(entry.timer);
+      pendingNodeWrites.delete(key);
+    }
+  }
+  if (pendingBoardMetaWrite && (!boardId || pendingBoardMetaWrite.board.id === boardId)) {
+    clearTimeout(pendingBoardMetaWrite.timer);
+    pendingBoardMetaWrite = null;
+  }
+}
+
+export async function flushPendingPersistence(): Promise<void> {
+  const byBoard = new Map<string, TrailNode[]>();
+  for (const [key, entry] of pendingNodeWrites) {
+    clearTimeout(entry.timer);
+    const list = byBoard.get(entry.boardId);
+    if (list) list.push(entry.node);
+    else byBoard.set(entry.boardId, [entry.node]);
+    pendingNodeWrites.delete(key);
+  }
+
+  const tasks: Promise<unknown>[] = [];
+  for (const [boardId, nodesToFlush] of byBoard) {
+    tasks.push(persistNodes(boardId, nodesToFlush));
+  }
+  if (pendingBoardMetaWrite) {
+    clearTimeout(pendingBoardMetaWrite.timer);
+    tasks.push(persistBoardMeta(pendingBoardMetaWrite.board));
+    pendingBoardMetaWrite = null;
+  }
+  if (tasks.length > 0) {
+    try {
+      await Promise.all(tasks);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "Local storage write failed";
+      useUiStore.getState().setStorageError(`Could not flush saved changes: ${detail}`);
+    }
+  }
+}
+
+function scheduleDebouncedNodePersist(boardId: string, node: TrailNode) {
+  const prev = pendingNodeWrites.get(node.id);
+  if (prev) clearTimeout(prev.timer);
+  const timer = setTimeout(() => {
+    pendingNodeWrites.delete(node.id);
+    runSafePersist(persistNodes(boardId, [node]), "node details");
+  }, 250);
+  pendingNodeWrites.set(node.id, { boardId, node, timer });
+}
+
+function scheduleDebouncedBoardPersist(board: TrailBoard) {
+  if (pendingBoardMetaWrite) clearTimeout(pendingBoardMetaWrite.timer);
+  const timer = setTimeout(() => {
+    pendingBoardMetaWrite = null;
+    runSafePersist(persistBoardMeta(board), "map changes");
+  }, 250);
+  pendingBoardMetaWrite = { board, timer };
+}
+
 interface GraphHistoryEntry {
   nodes: TrailNode[];
   edges: TrailEdge[];
+  textBoxes: TrailTextBox[];
 }
 
 const MAX_HISTORY = 40;
@@ -62,6 +145,7 @@ interface BoardState {
   activeBoard: TrailBoard | null;
   nodes: TrailNode[];
   edges: TrailEdge[];
+  textBoxes: TrailTextBox[];
   logs: ProgressLog[];
   evaluation: GraphEvaluationResult;
   recentPulseEdgeIds: string[];
@@ -78,7 +162,6 @@ interface BoardState {
     layoutDirection?: LayoutDirection,
     nodeCount?: number,
   ) => Promise<void>;
-  createBlankBoard: (title?: string, layoutDirection?: LayoutDirection) => Promise<void>;
   importBoardFromJson: (rawInput: unknown) => Promise<{ prunedCycles: number }>;
   exportActiveBoardJson: (includeProgress?: boolean) => string | null;
   renameActiveBoard: (title: string) => Promise<void>;
@@ -92,13 +175,6 @@ interface BoardState {
     positionX?: number;
     positionY?: number;
   }) => string | null;
-  addSkillWithOptions: (input: {
-    title: string;
-    summary?: string;
-    type?: NodeType;
-    parentNodeId?: string | null;
-    metricConfig?: MetricConfig;
-  }) => string | null;
   spawnChildNode: (parentNodeId: string, angleRad?: number) => string | null;
   commitNodePositions: (positions: Record<string, { x: number; y: number }>) => void;
   updateNodeFields: (
@@ -106,6 +182,7 @@ interface BoardState {
     patch: Partial<
       Pick<
         TrailNode,
+        | "customLabel"
         | "title"
         | "summary"
         | "notesMd"
@@ -137,7 +214,14 @@ interface BoardState {
   deleteEdge: (edgeId: string) => void;
   deleteNode: (nodeId: string) => void;
 
-  runAutoLayout: (direction?: LayoutDirection) => Promise<void>;
+  addTextBox: (pos?: { x: number; y: number }) => string | null;
+  updateTextBox: (
+    textBoxId: string,
+    patch: Partial<Pick<TrailTextBox, "text" | "width" | "height" | "fontSize">>,
+    options?: { recordUndo?: boolean },
+  ) => void;
+  deleteTextBox: (textBoxId: string) => void;
+
   undo: () => void;
   redo: () => void;
 }
@@ -150,11 +234,15 @@ function pushUndoEntry(stack: GraphHistoryEntry[], entry: GraphHistoryEntry): Gr
 export const useBoardStore = create<BoardState>((set, get) => {
   const triggerUnlockPulse = (edgeIds: string[], nodeIds: string[]) => {
     if (edgeIds.length === 0 && nodeIds.length === 0) return;
+    if (unlockPulseTimer) {
+      clearTimeout(unlockPulseTimer);
+    }
     set({
       recentPulseEdgeIds: edgeIds,
       recentUnlockedNodeIds: nodeIds,
     });
-    setTimeout(() => {
+    unlockPulseTimer = setTimeout(() => {
+      unlockPulseTimer = null;
       set({
         recentPulseEdgeIds: [],
         recentUnlockedNodeIds: [],
@@ -179,7 +267,11 @@ export const useBoardStore = create<BoardState>((set, get) => {
       edges: nextEdges,
       evaluation,
       undoStack: options.recordUndo
-        ? pushUndoEntry(state.undoStack, { nodes: state.nodes, edges: state.edges })
+        ? pushUndoEntry(state.undoStack, {
+            nodes: state.nodes,
+            edges: state.edges,
+            textBoxes: state.textBoxes,
+          })
         : state.undoStack,
       redoStack: options.recordUndo ? [] : state.redoStack,
     });
@@ -196,6 +288,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
     activeBoard: null,
     nodes: [],
     edges: [],
+    textBoxes: [],
     logs: [],
     evaluation: EMPTY_EVALUATION,
     recentPulseEdgeIds: [],
@@ -212,71 +305,113 @@ export const useBoardStore = create<BoardState>((set, get) => {
         useUiStore.getState().setSidebarOpen(false);
       }
 
-      const allBoards = await listStoredBoards();
-      const activeBoards = allBoards.filter((b) => !b.archivedAt);
-      const archivedBoards = allBoards.filter((b) => Boolean(b.archivedAt));
+      try {
+        const allBoards = await listStoredBoards();
+        const activeBoards = allBoards.filter((b) => !b.archivedAt);
+        const archivedBoards = allBoards.filter((b) => Boolean(b.archivedAt));
 
-      if (activeBoards.length > 0) {
-        const firstBoard = activeBoards[0]!;
-        const bundle = await loadStoredBoardBundle(firstBoard.id);
-        const evaluation = evaluateGraph(bundle.nodes, bundle.edges);
+        if (activeBoards.length > 0) {
+          const firstBoard = activeBoards[0]!;
+          const bundle = await loadStoredBoardBundle(firstBoard.id);
+          const evaluation = evaluateGraph(bundle.nodes, bundle.edges);
+          const resolvedBoard = bundle.board ?? firstBoard;
+          set({
+            isHydrated: true,
+            boards: activeBoards,
+            archivedBoards,
+            activeBoard: resolvedBoard,
+            nodes: bundle.nodes,
+            edges: bundle.edges,
+            textBoxes: resolvedBoard.textBoxes ?? [],
+            logs: bundle.logs,
+            evaluation,
+            undoStack: [],
+            redoStack: [],
+          });
+          return;
+        }
+
+        // First visit: instantiate flagship Calisthenics starter trail immediately (0 blank-canvas friction)
+        const { STARTER_TEMPLATES } = await import("@/features/templates/starter-seeds");
+        const defaultSeed = STARTER_TEMPLATES[0]!;
+        const instantiated = sanitizeAndInstantiatePortableBoard(defaultSeed.buildDocument());
+        await persistFullBoardBundle(instantiated.board, instantiated.nodes, instantiated.edges);
+        const evaluation = evaluateGraph(instantiated.nodes, instantiated.edges);
+
         set({
           isHydrated: true,
-          boards: activeBoards,
+          boards: [instantiated.board],
           archivedBoards,
-          activeBoard: bundle.board ?? firstBoard,
+          activeBoard: instantiated.board,
+          nodes: instantiated.nodes,
+          edges: instantiated.edges,
+          textBoxes: instantiated.board.textBoxes ?? [],
+          logs: [],
+          evaluation,
+          undoStack: [],
+          redoStack: [],
+        });
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : "Failed to access local IndexedDB";
+        useUiStore
+          .getState()
+          .setStorageError(`Local storage unavailable (${detail}). Working in temporary memory.`);
+        const { STARTER_TEMPLATES } = await import("@/features/templates/starter-seeds");
+        const fallbackSeed = STARTER_TEMPLATES[0]!;
+        const instantiated = sanitizeAndInstantiatePortableBoard(fallbackSeed.buildDocument());
+        const evaluation = evaluateGraph(instantiated.nodes, instantiated.edges);
+        set({
+          isHydrated: true,
+          boards: [instantiated.board],
+          archivedBoards: [],
+          activeBoard: instantiated.board,
+          nodes: instantiated.nodes,
+          edges: instantiated.edges,
+          textBoxes: instantiated.board.textBoxes ?? [],
+          logs: [],
+          evaluation,
+          undoStack: [],
+          redoStack: [],
+        });
+      }
+    },
+
+    switchBoard: async (boardId) => {
+      await flushPendingPersistence();
+      const seq = ++switchBoardSeq;
+      try {
+        const bundle = await loadStoredBoardBundle(boardId);
+        if (seq !== switchBoardSeq || !bundle.board) return;
+        const evaluation = evaluateGraph(bundle.nodes, bundle.edges);
+        useUiStore.getState().selectNode(null);
+        set({
+          activeBoard: bundle.board,
           nodes: bundle.nodes,
           edges: bundle.edges,
+          textBoxes: bundle.board.textBoxes ?? [],
           logs: bundle.logs,
           evaluation,
           undoStack: [],
           redoStack: [],
         });
-        return;
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : "Failed to load map";
+        useUiStore.getState().setStorageError(`Could not switch map: ${detail}`);
       }
-
-      // First visit: instantiate flagship Calisthenics starter trail immediately (0 blank-canvas friction)
-      const defaultSeed = STARTER_TEMPLATES[0]!;
-      const instantiated = sanitizeAndInstantiatePortableBoard(defaultSeed.buildDocument());
-      await persistFullBoardBundle(instantiated.board, instantiated.nodes, instantiated.edges);
-      const evaluation = evaluateGraph(instantiated.nodes, instantiated.edges);
-
-      set({
-        isHydrated: true,
-        boards: [instantiated.board],
-        archivedBoards,
-        activeBoard: instantiated.board,
-        nodes: instantiated.nodes,
-        edges: instantiated.edges,
-        logs: [],
-        evaluation,
-        undoStack: [],
-        redoStack: [],
-      });
-    },
-
-    switchBoard: async (boardId) => {
-      const bundle = await loadStoredBoardBundle(boardId);
-      if (!bundle.board) return;
-      const evaluation = evaluateGraph(bundle.nodes, bundle.edges);
-      useUiStore.getState().selectNode(null);
-      set({
-        activeBoard: bundle.board,
-        nodes: bundle.nodes,
-        edges: bundle.edges,
-        logs: bundle.logs,
-        evaluation,
-        undoStack: [],
-        redoStack: [],
-      });
     },
 
     createBoardFromTemplate: async (templateKey) => {
+      await flushPendingPersistence();
+      switchBoardSeq++;
+      const { STARTER_TEMPLATES } = await import("@/features/templates/starter-seeds");
       const tpl =
         STARTER_TEMPLATES.find((t) => t.key === templateKey) ??
         STARTER_TEMPLATES[STARTER_TEMPLATES.length - 1]!;
       const instantiated = sanitizeAndInstantiatePortableBoard(tpl.buildDocument());
-      await persistFullBoardBundle(instantiated.board, instantiated.nodes, instantiated.edges);
+      runSafePersist(
+        persistFullBoardBundle(instantiated.board, instantiated.nodes, instantiated.edges),
+        "new map",
+      );
       const evaluation = evaluateGraph(instantiated.nodes, instantiated.edges);
       useUiStore.getState().selectNode(null);
       useUiStore.getState().setLauncherOpen(false);
@@ -286,6 +421,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
         activeBoard: instantiated.board,
         nodes: instantiated.nodes,
         edges: instantiated.edges,
+        textBoxes: instantiated.board.textBoxes ?? [],
         logs: [],
         evaluation,
         undoStack: [],
@@ -293,8 +429,10 @@ export const useBoardStore = create<BoardState>((set, get) => {
       }));
     },
 
-    createBoardFromStructure: async (structureId, title, layoutDirection = "RADIAL", nodeCount) => {
-      const doc = buildTreeStructureDocument(structureId, title, layoutDirection, nodeCount);
+    createBoardFromStructure: async (structureId, title, layoutDirection, nodeCount) => {
+      switchBoardSeq++;
+      const resolvedDirection = layoutDirection ?? "RADIAL";
+      const doc = buildTreeStructureDocument(structureId, title, resolvedDirection, nodeCount);
       const instantiated = sanitizeAndInstantiatePortableBoard(doc);
       const coords = await computeAutoLayoutPositions(
         instantiated.nodes,
@@ -307,7 +445,10 @@ export const useBoardStore = create<BoardState>((set, get) => {
         positionY: coords[n.id]?.y ?? n.positionY,
       }));
 
-      await persistFullBoardBundle(instantiated.board, finalNodes, instantiated.edges);
+      runSafePersist(
+        persistFullBoardBundle(instantiated.board, finalNodes, instantiated.edges),
+        "new map",
+      );
       const evaluation = evaluateGraph(finalNodes, instantiated.edges);
       const rootId = finalNodes[0]?.id ?? null;
 
@@ -321,63 +462,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
         activeBoard: instantiated.board,
         nodes: finalNodes,
         edges: instantiated.edges,
-        logs: [],
-        evaluation,
-        undoStack: [],
-        redoStack: [],
-      }));
-    },
-
-    createBlankBoard: async (title, layoutDirection = "RADIAL") => {
-      const trimmedTitle = title?.trim() || "Untitled Goal";
-      const now = new Date().toISOString();
-      const boardId = createUlid();
-      const rootNodeId = createUlid();
-
-      const board: TrailBoard = {
-        id: boardId,
-        title: trimmedTitle,
-        description: "Manually crafted skill trail",
-        icon: "compass",
-        layoutDirection,
-        viewport: { x: 0, y: 0, zoom: 1 },
-        createdAt: now,
-        updatedAt: now,
-        deletedAt: null,
-      };
-
-      const rootNode: TrailNode = {
-        id: rootNodeId,
-        boardId,
-        type: "root",
-        title: trimmedTitle,
-        summary: "Starting base node — branch or connect skills manually on the canvas.",
-        notesMd: "",
-        positionX: 360,
-        positionY: 160,
-        unlockMode: "ALL",
-        unlockThreshold: 1,
-        manualStatus: "idle",
-        forceUnlocked: false,
-        metricConfig: { kind: "boolean" },
-        resources: [],
-        xpWeight: 15,
-        completedAt: null,
-        updatedAt: now,
-        deletedAt: null,
-      };
-
-      await persistFullBoardBundle(board, [rootNode], []);
-      const evaluation = evaluateGraph([rootNode], []);
-      useUiStore.getState().selectNode(rootNodeId, { openInspector: false });
-      useUiStore.getState().setNewGoalModalOpen(false);
-      useUiStore.getState().setActiveView("canvas");
-
-      set((s) => ({
-        boards: [board, ...s.boards],
-        activeBoard: board,
-        nodes: [rootNode],
-        edges: [],
+        textBoxes: instantiated.board.textBoxes ?? [],
         logs: [],
         evaluation,
         undoStack: [],
@@ -386,6 +471,8 @@ export const useBoardStore = create<BoardState>((set, get) => {
     },
 
     importBoardFromJson: async (rawInput) => {
+      await flushPendingPersistence();
+      switchBoardSeq++;
       const instantiated = sanitizeAndInstantiatePortableBoard(rawInput);
       let finalNodes = instantiated.nodes;
 
@@ -412,6 +499,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
         activeBoard: instantiated.board,
         nodes: finalNodes,
         edges: instantiated.edges,
+        textBoxes: instantiated.board.textBoxes ?? [],
         logs: [],
         evaluation,
         undoStack: [],
@@ -522,85 +610,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
       const nextNodes = [...nodes, newNode];
       applyGraphMutation(nextNodes, edges, { recordUndo: true, animateUnlocks: false });
       useUiStore.getState().selectNode(newNode.id, { openInspector: true });
-      void persistNodes(activeBoard.id, [newNode]);
-      return newNode.id;
-    },
-
-    addSkillWithOptions: (input) => {
-      const { activeBoard, nodes, edges } = get();
-      if (!activeBoard) return null;
-
-      const parent = input.parentNodeId
-        ? (nodes.find((n) => n.id === input.parentNodeId && n.deletedAt === null) ?? null)
-        : null;
-
-      const isHorizontal = activeBoard.layoutDirection === "LR";
-      const now = new Date().toISOString();
-
-      let posX = 380;
-      let posY = 120;
-
-      if (parent) {
-        const siblingCount = edges.filter(
-          (e) => e.deletedAt === null && e.sourceNodeId === parent.id,
-        ).length;
-        const spread =
-          siblingCount === 0
-            ? 0
-            : (siblingCount % 2 === 1 ? 1 : -1) * Math.ceil(siblingCount / 2) * 185;
-        posX = isHorizontal ? parent.positionX + 210 : parent.positionX + spread;
-        posY = isHorizontal ? parent.positionY + spread : parent.positionY + 175;
-      } else if (nodes.length > 0) {
-        const maxY = nodes.reduce((acc, n) => Math.max(acc, n.positionY), 80);
-        posY = maxY + 160;
-      }
-
-      const newNode: TrailNode = {
-        id: createUlid(),
-        boardId: activeBoard.id,
-        type: input.type ?? "skill",
-        title: input.title,
-        summary: input.summary ?? "",
-        notesMd: "",
-        positionX: posX,
-        positionY: posY,
-        unlockMode: "ALL",
-        unlockThreshold: 1,
-        manualStatus: "idle",
-        forceUnlocked: false,
-        metricConfig: input.metricConfig ?? { kind: "boolean" },
-        resources: [],
-        xpWeight: 15,
-        completedAt: null,
-        updatedAt: now,
-        deletedAt: null,
-      };
-
-      const nextEdges = [...edges];
-      let createdEdge: TrailEdge | null = null;
-      if (parent) {
-        createdEdge = {
-          id: createUlid(),
-          boardId: activeBoard.id,
-          sourceNodeId: parent.id,
-          targetNodeId: newNode.id,
-          edgeKind: "prerequisite",
-          label: null,
-          updatedAt: now,
-          deletedAt: null,
-        };
-        nextEdges.push(createdEdge);
-      }
-
-      applyGraphMutation([...nodes, newNode], nextEdges, {
-        recordUndo: true,
-        animateUnlocks: true,
-      });
-      useUiStore.getState().selectNode(newNode.id);
-      void persistNodes(activeBoard.id, [newNode]);
-      if (createdEdge) {
-        void persistEdges(activeBoard.id, [createdEdge]);
-      }
+      runSafePersist(persistNodes(activeBoard.id, [newNode]), "new node");
       return newNode.id;
     },
 
@@ -674,16 +684,17 @@ export const useBoardStore = create<BoardState>((set, get) => {
         animateUnlocks: true,
       });
       useUiStore.getState().selectNode(childNode.id);
-      void persistNodes(activeBoard.id, [childNode]);
-      void persistEdges(activeBoard.id, [newEdge]);
+      runSafePersist(persistNodes(activeBoard.id, [childNode]), "child node");
+      runSafePersist(persistEdges(activeBoard.id, [newEdge]), "child edge");
       return childNode.id;
     },
 
     commitNodePositions: (positions) => {
-      const { activeBoard, boards, nodes, edges, undoStack } = get();
+      const { activeBoard, boards, nodes, edges, textBoxes, undoStack } = get();
       if (!activeBoard) return;
       const now = new Date().toISOString();
       const changed: TrailNode[] = [];
+      let textBoxesChanged = false;
 
       const nextNodes = nodes.map((n) => {
         const pos = positions[n.id];
@@ -704,7 +715,25 @@ export const useBoardStore = create<BoardState>((set, get) => {
         return updated;
       });
 
-      if (changed.length === 0) return;
+      const nextTextBoxes = textBoxes.map((tb) => {
+        const pos = positions[tb.id];
+        if (!pos) return tb;
+        if (
+          Math.round(tb.positionX) === Math.round(pos.x) &&
+          Math.round(tb.positionY) === Math.round(pos.y)
+        ) {
+          return tb;
+        }
+        textBoxesChanged = true;
+        return {
+          ...tb,
+          positionX: Math.round(pos.x),
+          positionY: Math.round(pos.y),
+          updatedAt: now,
+        };
+      });
+
+      if (changed.length === 0 && !textBoxesChanged) return;
 
       const customPositions: Record<string, { x: number; y: number }> = {};
       for (const n of nextNodes) {
@@ -715,20 +744,24 @@ export const useBoardStore = create<BoardState>((set, get) => {
 
       const updatedBoard: TrailBoard = {
         ...activeBoard,
-        layoutDirection: "CUSTOM",
+        layoutDirection: changed.length > 0 ? "CUSTOM" : activeBoard.layoutDirection,
         customPositions,
+        textBoxes: nextTextBoxes,
         updatedAt: now,
       };
 
       set({
         nodes: nextNodes,
+        textBoxes: nextTextBoxes,
         activeBoard: updatedBoard,
         boards: boards.map((b) => (b.id === updatedBoard.id ? updatedBoard : b)),
-        undoStack: pushUndoEntry(undoStack, { nodes, edges }),
+        undoStack: pushUndoEntry(undoStack, { nodes, edges, textBoxes }),
         redoStack: [],
       });
-      void persistNodes(activeBoard.id, changed);
-      void persistBoardMeta(updatedBoard);
+      if (changed.length > 0) {
+        runSafePersist(persistNodes(activeBoard.id, changed), "node positions");
+      }
+      runSafePersist(persistBoardMeta(updatedBoard), "map layout");
     },
 
     updateNodeFields: (nodeId, patch) => {
@@ -748,13 +781,16 @@ export const useBoardStore = create<BoardState>((set, get) => {
         patch.unlockMode !== undefined ||
         patch.unlockThreshold !== undefined ||
         patch.forceUnlocked !== undefined;
+      const affectsUndo = affectsTopology || patch.imageSize !== undefined;
 
       if (affectsTopology) {
         applyGraphMutation(nextNodes, edges, { recordUndo: true, animateUnlocks: true });
+      } else if (affectsUndo) {
+        applyGraphMutation(nextNodes, edges, { recordUndo: true, animateUnlocks: false });
       } else {
         set({ nodes: nextNodes });
       }
-      void persistNodes(activeBoard.id, [updatedNode]);
+      scheduleDebouncedNodePersist(activeBoard.id, updatedNode);
     },
 
     setNodeManualStatus: (nodeId, status) => {
@@ -789,8 +825,8 @@ export const useBoardStore = create<BoardState>((set, get) => {
         loggedAt: now,
       };
       set({ logs: [log, ...logs] });
-      void persistNodes(activeBoard.id, [updatedNode]);
-      void persistProgressLog(log);
+      runSafePersist(persistNodes(activeBoard.id, [updatedNode]), "node status");
+      runSafePersist(persistProgressLog(log), "progress log");
     },
 
     toggleNodeCompletion: (nodeId) => {
@@ -829,7 +865,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
 
       if (!updatedNode) return;
       applyGraphMutation(nextNodes, edges, { recordUndo: true, animateUnlocks: false });
-      void persistNodes(activeBoard.id, [updatedNode]);
+      runSafePersist(persistNodes(activeBoard.id, [updatedNode]), "metric type");
     },
 
     updateNumericMetricConfig: (nodeId, patch) => {
@@ -860,7 +896,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
 
       if (!updatedNode) return;
       applyGraphMutation(nextNodes, edges, { recordUndo: false, animateUnlocks: false });
-      void persistNodes(activeBoard.id, [updatedNode]);
+      scheduleDebouncedNodePersist(activeBoard.id, updatedNode);
     },
 
     incrementNumericMetric: (nodeId, delta) => {
@@ -913,8 +949,8 @@ export const useBoardStore = create<BoardState>((set, get) => {
         loggedAt: now,
       };
       set({ logs: [log, ...logs] });
-      void persistNodes(activeBoard.id, [updatedNode]);
-      void persistProgressLog(log);
+      runSafePersist(persistNodes(activeBoard.id, [updatedNode]), "metric progress");
+      runSafePersist(persistProgressLog(log), "progress log");
     },
 
     addChecklistItem: (nodeId, label) => {
@@ -943,7 +979,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
 
       if (!updatedNode) return;
       applyGraphMutation(nextNodes, edges, { recordUndo: true, animateUnlocks: false });
-      void persistNodes(activeBoard.id, [updatedNode]);
+      runSafePersist(persistNodes(activeBoard.id, [updatedNode]), "checklist item");
     },
 
     toggleChecklistItem: (nodeId, itemId) => {
@@ -982,7 +1018,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
 
       if (!updatedNode) return;
       applyGraphMutation(nextNodes, edges, { recordUndo: true, animateUnlocks: true });
-      void persistNodes(activeBoard.id, [updatedNode]);
+      runSafePersist(persistNodes(activeBoard.id, [updatedNode]), "checklist toggle");
     },
 
     removeChecklistItem: (nodeId, itemId) => {
@@ -1006,7 +1042,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
 
       if (!updatedNode) return;
       applyGraphMutation(nextNodes, edges, { recordUndo: true, animateUnlocks: false });
-      void persistNodes(activeBoard.id, [updatedNode]);
+      runSafePersist(persistNodes(activeBoard.id, [updatedNode]), "checklist removal");
     },
 
     addResourceLink: (nodeId, title, url) => {
@@ -1016,6 +1052,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
       let updatedNode: TrailNode | null = null;
 
       const normalizedUrl = /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`;
+      if (!isSafeHttpUrl(normalizedUrl)) return;
       const nextNodes = nodes.map((n) => {
         if (n.id !== nodeId) return n;
         updatedNode = {
@@ -1031,7 +1068,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
 
       if (!updatedNode) return;
       set({ nodes: nextNodes });
-      void persistNodes(activeBoard.id, [updatedNode]);
+      runSafePersist(persistNodes(activeBoard.id, [updatedNode]), "resource link");
     },
 
     removeResourceLink: (nodeId, resourceId) => {
@@ -1052,7 +1089,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
 
       if (!updatedNode) return;
       set({ nodes: nextNodes });
-      void persistNodes(activeBoard.id, [updatedNode]);
+      runSafePersist(persistNodes(activeBoard.id, [updatedNode]), "resource removal");
     },
 
     connectNodes: (sourceNodeId, targetNodeId, edgeKind = "prerequisite") => {
@@ -1089,7 +1126,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
       };
 
       applyGraphMutation(nodes, [...edges, newEdge], { recordUndo: true, animateUnlocks: true });
-      void persistEdges(activeBoard.id, [newEdge]);
+      runSafePersist(persistEdges(activeBoard.id, [newEdge]), "connection");
       return true;
     },
 
@@ -1104,7 +1141,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
       const nextEdges = edges.filter((e) => e.id !== edgeId);
 
       applyGraphMutation(nodes, nextEdges, { recordUndo: true, animateUnlocks: true });
-      void persistEdges(activeBoard.id, [tombstone]);
+      runSafePersist(persistEdges(activeBoard.id, [tombstone]), "edge deletion");
     },
 
     deleteNode: (nodeId) => {
@@ -1132,94 +1169,157 @@ export const useBoardStore = create<BoardState>((set, get) => {
       }
 
       applyGraphMutation(nextNodes, nextEdges, { recordUndo: true, animateUnlocks: true });
-      void persistNodes(activeBoard.id, [nodeTombstone]);
+      runSafePersist(persistNodes(activeBoard.id, [nodeTombstone]), "node deletion");
       if (edgeTombstones.length > 0) {
-        void persistEdges(activeBoard.id, edgeTombstones);
+        runSafePersist(persistEdges(activeBoard.id, edgeTombstones), "edge cleanup");
       }
     },
 
-    runAutoLayout: async (direction) => {
-      const { activeBoard, boards, nodes, edges, undoStack } = get();
-      if (!activeBoard || nodes.length === 0) return;
-
-      const nextDirection = direction ?? activeBoard.layoutDirection;
+    addTextBox: (pos) => {
+      const { activeBoard, boards, nodes, edges, textBoxes, undoStack } = get();
+      if (!activeBoard) return null;
       const now = new Date().toISOString();
-
-      // Snapshot custom positions if currently in CUSTOM before switching to an auto-layout
-      let savedCustomPositions = activeBoard.customPositions;
-      if (activeBoard.layoutDirection === "CUSTOM" && nextDirection !== "CUSTOM") {
-        savedCustomPositions = {};
-        for (const n of nodes) {
-          if (n.deletedAt === null) {
-            savedCustomPositions[n.id] = { x: n.positionX, y: n.positionY };
-          }
-        }
-      }
-
-      const coords =
-        nextDirection === "CUSTOM" && savedCustomPositions
-          ? savedCustomPositions
-          : await computeAutoLayoutPositions(nodes, edges, nextDirection);
-
-      const nextNodes = nodes.map((n) => ({
-        ...n,
-        positionX: coords[n.id]?.x ?? n.positionX,
-        positionY: coords[n.id]?.y ?? n.positionY,
-        updatedAt: now,
-      }));
-
-      const updatedBoard: TrailBoard = {
-        ...activeBoard,
-        layoutDirection: nextDirection,
-        customPositions: savedCustomPositions,
+      const maxY = nodes.reduce((acc, n) => Math.max(acc, n.positionY), 100);
+      const newTextBox: TrailTextBox = {
+        id: createUlid(),
+        text: "Text",
+        positionX: Math.round(pos?.x ?? 340),
+        positionY: Math.round(pos?.y ?? maxY + 120),
+        width: 220,
+        fontSize: "md",
         updatedAt: now,
       };
+      const nextTextBoxes = [...textBoxes, newTextBox];
+      const updatedBoard: TrailBoard = {
+        ...activeBoard,
+        textBoxes: nextTextBoxes,
+        updatedAt: now,
+      };
+      set({
+        textBoxes: nextTextBoxes,
+        activeBoard: updatedBoard,
+        boards: boards.map((b) => (b.id === updatedBoard.id ? updatedBoard : b)),
+        undoStack: pushUndoEntry(undoStack, { nodes, edges, textBoxes }),
+        redoStack: [],
+      });
+      runSafePersist(persistBoardMeta(updatedBoard), "text box");
+      return newTextBox.id;
+    },
+
+    updateTextBox: (textBoxId, patch, options = { recordUndo: true }) => {
+      const { activeBoard, boards, nodes, edges, textBoxes, undoStack } = get();
+      if (!activeBoard) return;
+      const now = new Date().toISOString();
+      let changed = false;
+      const nextTextBoxes = textBoxes.map((tb) => {
+        if (tb.id !== textBoxId) return tb;
+        changed = true;
+        return { ...tb, ...patch, updatedAt: now };
+      });
+      if (!changed) return;
+      const updatedBoard: TrailBoard = {
+        ...activeBoard,
+        textBoxes: nextTextBoxes,
+        updatedAt: now,
+      };
+      set({
+        textBoxes: nextTextBoxes,
+        activeBoard: updatedBoard,
+        boards: boards.map((b) => (b.id === updatedBoard.id ? updatedBoard : b)),
+        undoStack:
+          options.recordUndo !== false
+            ? pushUndoEntry(undoStack, { nodes, edges, textBoxes })
+            : undoStack,
+        redoStack: options.recordUndo !== false ? [] : get().redoStack,
+      });
+      scheduleDebouncedBoardPersist(updatedBoard);
+    },
+
+    deleteTextBox: (textBoxId) => {
+      const { activeBoard, boards, nodes, edges, textBoxes, undoStack } = get();
+      if (!activeBoard) return;
+      const nextTextBoxes = textBoxes.filter((tb) => tb.id !== textBoxId);
+      if (nextTextBoxes.length === textBoxes.length) return;
+      const now = new Date().toISOString();
+      const updatedBoard: TrailBoard = {
+        ...activeBoard,
+        textBoxes: nextTextBoxes,
+        updatedAt: now,
+      };
+      set({
+        textBoxes: nextTextBoxes,
+        activeBoard: updatedBoard,
+        boards: boards.map((b) => (b.id === updatedBoard.id ? updatedBoard : b)),
+        undoStack: pushUndoEntry(undoStack, { nodes, edges, textBoxes }),
+        redoStack: [],
+      });
+      runSafePersist(persistBoardMeta(updatedBoard), "text box deletion");
+    },
+
+    undo: () => {
+      const { activeBoard, boards, undoStack, redoStack, nodes, edges, textBoxes } = get();
+      if (!activeBoard || undoStack.length === 0) return;
+      clearPendingDebounceForBoard(activeBoard.id);
+      const previous = undoStack[undoStack.length - 1]!;
+      const now = new Date().toISOString();
+      const evaluation = evaluateGraph(previous.nodes, previous.edges);
+      const updatedBoard: TrailBoard = {
+        ...activeBoard,
+        customPositions: buildCustomPositionsFromNodes(previous.nodes),
+        textBoxes: previous.textBoxes,
+        updatedAt: now,
+      };
+
+      const nodeDelta = buildGraphPersistenceDelta(nodes, previous.nodes, now);
+      const edgeDelta = buildGraphPersistenceDelta(edges, previous.edges, now);
 
       set({
         activeBoard: updatedBoard,
         boards: boards.map((b) => (b.id === updatedBoard.id ? updatedBoard : b)),
-        nodes: nextNodes,
-        undoStack: pushUndoEntry(undoStack, { nodes, edges }),
-        redoStack: [],
-      });
-
-      await Promise.all([persistBoardMeta(updatedBoard), persistNodes(updatedBoard.id, nextNodes)]);
-    },
-
-    undo: () => {
-      const { activeBoard, undoStack, redoStack, nodes, edges } = get();
-      if (!activeBoard || undoStack.length === 0) return;
-      const previous = undoStack[undoStack.length - 1]!;
-      const evaluation = evaluateGraph(previous.nodes, previous.edges);
-
-      set({
         nodes: previous.nodes,
         edges: previous.edges,
+        textBoxes: previous.textBoxes,
         evaluation,
         undoStack: undoStack.slice(0, -1),
-        redoStack: pushUndoEntry(redoStack, { nodes, edges }),
+        redoStack: pushUndoEntry(redoStack, { nodes, edges, textBoxes }),
       });
 
-      void persistNodes(activeBoard.id, previous.nodes);
-      void persistEdges(activeBoard.id, previous.edges);
+      runSafePersist(persistNodes(activeBoard.id, nodeDelta), "undo nodes");
+      runSafePersist(persistEdges(activeBoard.id, edgeDelta), "undo edges");
+      runSafePersist(persistBoardMeta(updatedBoard), "undo map");
     },
 
     redo: () => {
-      const { activeBoard, undoStack, redoStack, nodes, edges } = get();
+      const { activeBoard, boards, undoStack, redoStack, nodes, edges, textBoxes } = get();
       if (!activeBoard || redoStack.length === 0) return;
+      clearPendingDebounceForBoard(activeBoard.id);
       const next = redoStack[redoStack.length - 1]!;
+      const now = new Date().toISOString();
       const evaluation = evaluateGraph(next.nodes, next.edges);
+      const updatedBoard: TrailBoard = {
+        ...activeBoard,
+        customPositions: buildCustomPositionsFromNodes(next.nodes),
+        textBoxes: next.textBoxes,
+        updatedAt: now,
+      };
+
+      const nodeDelta = buildGraphPersistenceDelta(nodes, next.nodes, now);
+      const edgeDelta = buildGraphPersistenceDelta(edges, next.edges, now);
 
       set({
+        activeBoard: updatedBoard,
+        boards: boards.map((b) => (b.id === updatedBoard.id ? updatedBoard : b)),
         nodes: next.nodes,
         edges: next.edges,
+        textBoxes: next.textBoxes,
         evaluation,
-        undoStack: pushUndoEntry(undoStack, { nodes, edges }),
+        undoStack: pushUndoEntry(undoStack, { nodes, edges, textBoxes }),
         redoStack: redoStack.slice(0, -1),
       });
 
-      void persistNodes(activeBoard.id, next.nodes);
-      void persistEdges(activeBoard.id, next.edges);
+      runSafePersist(persistNodes(activeBoard.id, nodeDelta), "redo nodes");
+      runSafePersist(persistEdges(activeBoard.id, edgeDelta), "redo edges");
+      runSafePersist(persistBoardMeta(updatedBoard), "redo map");
     },
   };
 });

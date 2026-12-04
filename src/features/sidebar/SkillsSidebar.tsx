@@ -89,38 +89,44 @@ export function SkillsSidebar() {
   return (
     <>
       {/* Mobile Backdrop */}
-      <div
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Close sidebar"
         onClick={() => setSidebarOpen(false)}
-        className={`fixed inset-0 z-30 bg-[#393E46]/25 backdrop-blur-[2px] transition-opacity duration-200 md:hidden ${
+        className={`fixed inset-0 z-30 bg-ink/25 backdrop-blur-[2px] transition-opacity duration-200 md:hidden ${
           isSidebarOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
         }`}
       />
 
       <aside
         ref={sidebarRef}
+        aria-label="Maps navigation"
         aria-hidden={!isSidebarOpen}
-        className={`fixed inset-y-0 left-0 z-40 flex shrink-0 flex-col overflow-hidden border-[#393E46]/10 bg-[#EEEEEE]/90 backdrop-blur-md transition-[width,transform,opacity,background-color] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]/95 md:static md:z-30 ${
+        inert={!isSidebarOpen ? true : undefined}
+        className={`fixed inset-y-0 left-0 z-40 flex shrink-0 flex-col overflow-hidden border-ink/10 bg-panel/95 backdrop-blur-md transition-[width,transform,opacity,background-color] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] md:static md:z-30 ${
           isSidebarOpen
-            ? "w-[264px] translate-x-0 border-r opacity-100"
-            : "pointer-events-none w-[264px] -translate-x-full border-r-0 opacity-0 md:w-0 md:translate-x-0"
+            ? "visible w-[264px] translate-x-0 border-r opacity-100"
+            : "invisible pointer-events-none w-[264px] -translate-x-full border-r-0 opacity-0 md:w-0 md:translate-x-0"
         }`}
       >
         {/* Top Action Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-[#393E46]/10 px-3.5 py-3 dark:border-[#F7F7F7]/10">
+        <div className="flex items-center justify-between gap-2 border-b border-ink/10 px-3.5 py-3">
           <button
             type="button"
             onClick={() => setNewGoalModalOpen(true)}
-            className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#393E46] px-3 py-2 text-[12.5px] font-medium text-[#F7F7F7] shadow-[0_2px_8px_rgba(57,62,70,0.16)] hover:bg-[#2B2F36] dark:bg-[#EEEEEE] dark:text-[#22252A] dark:hover:bg-white"
+            className="btn-press flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-contrast px-3 py-2 text-xs font-medium text-on-contrast shadow-xs hover:bg-contrast-hover"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>New goal</span>
+            <span>New map</span>
           </button>
 
           <button
             type="button"
             onClick={() => setLauncherOpen(true)}
+            aria-label="Starter templates or import .aptrail.json"
             title="Starter templates or import .aptrail.json"
-            className="flex h-8.5 w-8.5 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[#393E46]/12 bg-white text-[#929AAB] shadow-[0_1px_3px_rgba(57,62,70,0.05)] hover:text-[#393E46] dark:border-[#F7F7F7]/12 dark:bg-[#22252A] dark:hover:text-[#F7F7F7]"
+            className="btn-press flex h-8.5 w-8.5 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-ink/12 bg-card text-muted shadow-xs hover:text-ink dark:bg-subtle"
           >
             <FolderPlus className="h-3.5 w-3.5" />
           </button>
@@ -128,17 +134,18 @@ export function SkillsSidebar() {
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
-            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-[#929AAB] hover:bg-white hover:text-[#393E46] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7] md:hidden"
+            aria-label="Close sidebar"
+            className="btn-press flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted hover:bg-card hover:text-ink dark:hover:bg-hover md:hidden"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Base Goals / Skill Trails List */}
+        {/* Maps List */}
         <div className="flex min-h-0 flex-1 flex-col px-3 py-3">
           <div className="mb-2 flex items-center justify-between px-2">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#929AAB]">
-              Goals ({boards.length})
+            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
+              Maps ({boards.length})
             </span>
           </div>
 
@@ -159,12 +166,12 @@ export function SkillsSidebar() {
                   data-goal-menu-root
                   className={`group relative flex items-center rounded-xl border text-[13px] transition-colors duration-150 ${
                     isCurrent
-                      ? "border-[#393E46]/12 bg-white font-semibold text-[#393E46] shadow-[0_2px_8px_rgba(57,62,70,0.07)] dark:border-[#F7F7F7]/12 dark:bg-[#323740] dark:text-[#F7F7F7] dark:shadow-[0_4px_12px_rgba(0,0,0,0.3)]"
-                      : "border-transparent text-[#393E46]/75 hover:bg-white/60 hover:text-[#393E46] dark:text-[#EEEEEE]/70 dark:hover:bg-[#323740]/60 dark:hover:text-[#F7F7F7]"
+                      ? "border-ink/12 bg-card font-semibold text-ink shadow-xs"
+                      : "border-transparent text-ink/75 hover:bg-card/60 hover:text-ink"
                   }`}
                 >
                   {isCurrent && (
-                    <span className="pointer-events-none absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[#393E46] dark:bg-[#EEEEEE]" />
+                    <span className="pointer-events-none absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-contrast" />
                   )}
 
                   {/* Full-area clickable button including padding */}
@@ -180,9 +187,7 @@ export function SkillsSidebar() {
                   >
                     <Compass
                       className={`h-3.5 w-3.5 shrink-0 transition-colors ${
-                        isCurrent
-                          ? "text-[#393E46] dark:text-[#F7F7F7]"
-                          : "text-[#929AAB] group-hover:text-[#393E46] dark:group-hover:text-[#F7F7F7]"
+                        isCurrent ? "text-ink" : "text-muted group-hover:text-ink"
                       }`}
                     />
                     <span className="truncate">{board.title}</span>
@@ -192,8 +197,11 @@ export function SkillsSidebar() {
                     <button
                       type="button"
                       onClick={(e) => toggleMenuForButton(e, menuKey, "active", board)}
-                      title="Goal options"
-                      className={`cursor-pointer rounded-lg p-1.5 text-[#929AAB] transition-opacity hover:bg-[#EEEEEE] hover:text-[#393E46] dark:hover:bg-[#22252A] dark:hover:text-[#F7F7F7] ${
+                      aria-label={`Options for ${board.title}`}
+                      aria-expanded={isMenuOpen}
+                      aria-haspopup="menu"
+                      title="Map options"
+                      className={`btn-press cursor-pointer rounded-lg p-1.5 text-muted transition-opacity hover:bg-hover hover:text-ink dark:hover:bg-subtle ${
                         isMenuOpen ? "opacity-100" : "opacity-65 group-hover:opacity-100"
                       }`}
                     >
@@ -206,11 +214,12 @@ export function SkillsSidebar() {
           </div>
 
           {/* Archive Panel */}
-          <div className="mt-auto border-t border-[#393E46]/10 pt-2.5 dark:border-[#F7F7F7]/10">
+          <div className="mt-auto border-t border-ink/10 pt-2.5">
             <button
               type="button"
               onClick={() => setIsArchiveOpen((v) => !v)}
-              className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#929AAB] hover:bg-white/60 hover:text-[#393E46] dark:hover:bg-[#323740]/60 dark:hover:text-[#F7F7F7]"
+              aria-expanded={isArchiveOpen}
+              className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted hover:bg-card/60 hover:text-ink"
             >
               <span className="inline-flex items-center gap-1.5">
                 <Archive className="h-3.5 w-3.5" />
@@ -231,7 +240,7 @@ export function SkillsSidebar() {
                 className="mt-1.5 max-h-44 space-y-1 overflow-y-auto pb-1"
               >
                 {archivedBoards.length === 0 ? (
-                  <p className="px-2 py-2 text-[11.5px] text-[#929AAB]">No archived goals.</p>
+                  <p className="px-2 py-2 text-xs text-muted">No archived maps.</p>
                 ) : (
                   archivedBoards.map((board) => {
                     const menuKey = `arch-${board.id}`;
@@ -240,7 +249,7 @@ export function SkillsSidebar() {
                       <div
                         key={board.id}
                         data-goal-menu-root
-                        className="group relative flex items-center justify-between rounded-xl px-2.5 py-1.5 text-[12.5px] text-[#929AAB] hover:bg-white/60 hover:text-[#393E46] dark:hover:bg-[#323740]/60 dark:hover:text-[#F7F7F7]"
+                        className="group relative flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-muted hover:bg-card/60 hover:text-ink"
                       >
                         <span className="truncate pl-1">{board.title}</span>
 
@@ -248,8 +257,11 @@ export function SkillsSidebar() {
                           <button
                             type="button"
                             onClick={(e) => toggleMenuForButton(e, menuKey, "archived", board)}
-                            title="Archived goal options"
-                            className={`cursor-pointer rounded-lg p-1 text-[#929AAB] transition-opacity hover:bg-[#EEEEEE] hover:text-[#393E46] dark:hover:bg-[#22252A] dark:hover:text-[#F7F7F7] ${
+                            aria-label={`Options for archived map ${board.title}`}
+                            aria-expanded={isMenuOpen}
+                            aria-haspopup="menu"
+                            title="Archived map options"
+                            className={`btn-press cursor-pointer rounded-lg p-1 text-muted transition-opacity hover:bg-hover hover:text-ink dark:hover:bg-subtle ${
                               isMenuOpen ? "opacity-100" : "opacity-65 group-hover:opacity-100"
                             }`}
                           >
@@ -279,40 +291,45 @@ export function SkillsSidebar() {
               zIndex: 70,
             }}
           >
-            <div className="animate-dropdown-enter w-36 rounded-xl border border-[#393E46]/12 bg-white p-1 shadow-[0_12px_28px_rgba(57,62,70,0.16)] dark:border-[#F7F7F7]/12 dark:bg-[#22252A] dark:shadow-[0_14px_34px_rgba(0,0,0,0.55)]">
+            <div
+              role="menu"
+              className="animate-dropdown-enter w-36 rounded-xl border border-ink/12 bg-card p-1 shadow-[0_12px_28px_rgba(0,0,0,0.18)] dark:bg-subtle dark:shadow-[0_14px_34px_rgba(0,0,0,0.55)]"
+            >
               {openMenu.kind === "active" ? (
                 <>
                   <button
                     type="button"
+                    role="menuitem"
                     disabled={!canMutateActiveBoard}
-                    title={!canMutateActiveBoard ? "At least 1 active goal is required" : undefined}
+                    title={!canMutateActiveBoard ? "At least 1 active map is required" : undefined}
                     onClick={(e) => {
                       e.stopPropagation();
                       const targetId = openMenu.board.id;
                       setOpenMenu(null);
                       void archiveBoard(targetId);
                     }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] font-medium text-[#393E46] hover:bg-[#EEEEEE] disabled:cursor-not-allowed disabled:opacity-40 dark:text-[#F7F7F7] dark:hover:bg-[#323740]"
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-ink hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-card"
                   >
-                    <Archive className="h-3.5 w-3.5 text-[#929AAB]" />
+                    <Archive className="h-3.5 w-3.5 text-muted" />
                     Archive
                   </button>
                   <button
                     type="button"
+                    role="menuitem"
                     disabled={!canMutateActiveBoard}
-                    title={!canMutateActiveBoard ? "At least 1 active goal is required" : undefined}
+                    title={!canMutateActiveBoard ? "At least 1 active map is required" : undefined}
                     onClick={(e) => {
                       e.stopPropagation();
                       const targetBoard = openMenu.board;
                       setOpenMenu(null);
                       requestConfirm({
-                        title: "Delete goal?",
+                        title: "Delete map?",
                         description: `Are you sure you want to delete "${targetBoard.title}" and all of its nodes? This cannot be undone.`,
-                        confirmLabel: "Delete goal",
+                        confirmLabel: "Delete map",
                         onConfirm: () => deleteBoard(targetBoard.id),
                       });
                     }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] font-medium text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:text-red-400 dark:hover:bg-red-950/50"
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:text-red-400 dark:hover:bg-red-950/50"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Delete
@@ -322,31 +339,33 @@ export function SkillsSidebar() {
                 <>
                   <button
                     type="button"
+                    role="menuitem"
                     onClick={(e) => {
                       e.stopPropagation();
                       const targetId = openMenu.board.id;
                       setOpenMenu(null);
                       void unarchiveBoard(targetId);
                     }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#323740]"
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-ink hover:bg-hover dark:hover:bg-card"
                   >
-                    <ArchiveRestore className="h-3.5 w-3.5 text-[#929AAB]" />
+                    <ArchiveRestore className="h-3.5 w-3.5 text-muted" />
                     Restore
                   </button>
                   <button
                     type="button"
+                    role="menuitem"
                     onClick={(e) => {
                       e.stopPropagation();
                       const targetBoard = openMenu.board;
                       setOpenMenu(null);
                       requestConfirm({
-                        title: "Delete archived goal?",
+                        title: "Delete archived map?",
                         description: `Are you sure you want to permanently delete "${targetBoard.title}"? This cannot be undone.`,
                         confirmLabel: "Delete",
                         onConfirm: () => deleteBoard(targetBoard.id),
                       });
                     }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50"
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Delete

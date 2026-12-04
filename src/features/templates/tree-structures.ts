@@ -55,7 +55,7 @@ export function buildTreeStructureDocument(
   layoutDirection: LayoutDirection,
   requestedCount?: number,
 ): AptrailPortableDocument {
-  const safeTitle = title.trim() || "Untitled Goal";
+  const safeTitle = title.trim() || "Untitled Map";
   const now = new Date().toISOString();
   const meta = TREE_STRUCTURES.find((t) => t.id === structureId);
   const count = Math.max(1, Math.round(requestedCount ?? meta?.defaultNodeCount ?? 1));
@@ -126,7 +126,9 @@ export function buildTreeStructureDocument(
         for (let i = 2; i <= count; i++) {
           const parentIdx = Math.floor(i / 2);
           const type = i <= 3 ? "domain" : "skill";
-          nodes.push(makeNode(`n${i}`, i <= 3 ? `Path ${i === 2 ? "A" : "B"}` : `Step ${i - 3}`, type));
+          nodes.push(
+            makeNode(`n${i}`, i <= 3 ? `Path ${i === 2 ? "A" : "B"}` : `Step ${i - 3}`, type),
+          );
           edges.push(makeEdge(`n${parentIdx}`, `n${i}`));
         }
         break;

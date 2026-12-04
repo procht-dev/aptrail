@@ -37,6 +37,19 @@ export interface ResourceLink {
   url: string;
 }
 
+export type TextBoxFontSize = "sm" | "md" | "lg";
+
+export interface TrailTextBox {
+  id: string;
+  text: string;
+  positionX: number;
+  positionY: number;
+  width: number;
+  height?: number;
+  fontSize?: TextBoxFontSize;
+  updatedAt: string;
+}
+
 export interface TrailBoard {
   id: string;
   title: string;
@@ -44,6 +57,7 @@ export interface TrailBoard {
   icon: string;
   layoutDirection: LayoutDirection;
   customPositions?: Record<string, { x: number; y: number }>;
+  textBoxes?: TrailTextBox[];
   viewport: {
     x: number;
     y: number;
@@ -59,6 +73,7 @@ export interface TrailNode {
   id: string;
   boardId: string;
   type: NodeType;
+  customLabel?: string;
   title: string;
   summary: string;
   notesMd: string;

@@ -819,7 +819,7 @@ function minimalBlankTemplate(): AptrailPortableDocument {
     schemaVersion: 1,
     exportedAt: NOW_ISO,
     board: {
-      title: "Untitled Skill Trail",
+      title: "Untitled Map",
       description: "Custom skill tree built from scratch.",
       icon: "compass",
       layoutDirection: "TB",

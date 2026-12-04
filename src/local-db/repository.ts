@@ -50,6 +50,7 @@ export async function persistFullBoardBundle(
     if (edges.length > 0) {
       await db.edges.bulkPut(edges);
     }
+    await db.syncOutbox.where("entityId").equals(board.id).delete();
     await db.syncOutbox.add({
       boardId: board.id,
       entityType: "board",
@@ -72,6 +73,8 @@ export async function persistNodes(boardId: string, nodes: TrailNode[]): Promise
   await db.transaction("rw", db.nodes, db.syncOutbox, async () => {
     await db.nodes.bulkPut(nodes);
     const now = new Date().toISOString();
+    const ids = nodes.map((n) => n.id);
+    await db.syncOutbox.where("entityId").anyOf(ids).delete();
     await db.syncOutbox.bulkAdd(
       nodes.map((n) => ({
         boardId,
@@ -90,6 +93,8 @@ export async function persistEdges(boardId: string, edges: TrailEdge[]): Promise
   await db.transaction("rw", db.edges, db.syncOutbox, async () => {
     await db.edges.bulkPut(edges);
     const now = new Date().toISOString();
+    const ids = edges.map((e) => e.id);
+    await db.syncOutbox.where("entityId").anyOf(ids).delete();
     await db.syncOutbox.bulkAdd(
       edges.map((e) => ({
         boardId,

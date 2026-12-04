@@ -1,6 +1,5 @@
 "use client";
 
-import { computeDownstreamLeverage } from "@/core/dag/graph-queries";
 import { useBoardStore } from "@/store/board-store";
 import { useUiStore } from "@/store/ui-store";
 import {
@@ -12,7 +11,6 @@ import {
   type NodeMouseHandler,
   type NodeTypes,
   type OnEdgesChange,
-  type OnMove,
   type OnNodesChange,
   ReactFlow,
   ReactFlowProvider,
@@ -27,20 +25,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanvasDock } from "./CanvasDock";
 import { PrerequisiteEdge, type PrerequisiteFlowEdge } from "./edges/PrerequisiteEdge";
 import {
-  type SkillFlowNode,
-  SkillNodeCard,
-  type UpcomingTrailPreview,
-} from "./nodes/SkillNodeCard";
+  NODE_ANCHOR_HALF,
+  getEffectiveNodeDiameter,
+  getNodeBoundaryDistance,
+} from "./node-geometry";
+import { type SkillFlowNode, SkillNodeCard } from "./nodes/SkillNodeCard";
+import { TextBoxCard, type TextBoxFlowNode } from "./nodes/TextBoxCard";
+
+type CanvasFlowNode = SkillFlowNode | TextBoxFlowNode;
 
 const nodeTypes: NodeTypes = {
   skillNode: SkillNodeCard,
+  textBoxNode: TextBoxCard,
 };
 
 const edgeTypes: EdgeTypes = {
   prerequisiteEdge: PrerequisiteEdge,
 };
 
-const NODE_ANCHOR_HALF = 28; // Half of 56x56 circular node anchor (aligns to 28px grid intersections)
 const FIT_VIEW_OPTIONS = { padding: 0.24, maxZoom: 1.05 } as const;
 const SNAP_GRID: [number, number] = [28, 28];
 const PAN_EDIT_BUTTONS = [1];
@@ -48,12 +50,6 @@ const PAN_VIEW_BUTTONS = [0, 1];
 const MULTI_SELECT_KEYS = ["Shift", "Control", "Meta"];
 const DELETE_KEYS = ["Delete"];
 const PRO_OPTIONS = { hideAttribution: false } as const;
-
-function getCircleRadiusPx(type?: string): number {
-  if (type === "root") return 31;
-  if (type === "domain" || type === "milestone") return 27;
-  return 23;
-}
 
 interface DraftConnectionLine {
   sourceNodeId: string;
@@ -94,8 +90,8 @@ function DraftLineOverlay({
 
   const ux = dx / dist;
   const uy = dy / dist;
-  const sr = getCircleRadiusPx(srcNode.type) + 2;
-  const tr = tgtNode ? getCircleRadiusPx(tgtNode.type) + 2 : 0;
+  const sr = getNodeBoundaryDistance(srcNode, ux, uy);
+  const tr = tgtNode ? getNodeBoundaryDistance(tgtNode, ux, uy) : 0;
 
   const sx = (scx + ux * sr) * viewport.zoom + viewport.x;
   const sy = (scy + uy * sr) * viewport.zoom + viewport.y;
@@ -122,7 +118,7 @@ function DraftLineOverlay({
         <circle
           cx={tcx * viewport.zoom + viewport.x}
           cy={tcy * viewport.zoom + viewport.y}
-          r={(getCircleRadiusPx(tgtNode.type) + 6) * viewport.zoom}
+          r={(getEffectiveNodeDiameter(tgtNode) / 2 + 6) * viewport.zoom}
           fill="none"
           stroke={strokeColor}
           strokeWidth={1.8}
@@ -139,6 +135,7 @@ function SkillTreeCanvasInner() {
   const activeBoard = useBoardStore((s) => s.activeBoard);
   const storeNodes = useBoardStore((s) => s.nodes);
   const storeEdges = useBoardStore((s) => s.edges);
+  const storeTextBoxes = useBoardStore((s) => s.textBoxes);
   const evaluation = useBoardStore((s) => s.evaluation);
   const recentPulseEdgeIds = useBoardStore((s) => s.recentPulseEdgeIds);
   const recentUnlockedNodeIds = useBoardStore((s) => s.recentUnlockedNodeIds);
@@ -146,11 +143,12 @@ function SkillTreeCanvasInner() {
   const connectNodes = useBoardStore((s) => s.connectNodes);
   const spawnChildNode = useBoardStore((s) => s.spawnChildNode);
   const deleteEdge = useBoardStore((s) => s.deleteEdge);
+  const addTextBox = useBoardStore((s) => s.addTextBox);
+  const deleteTextBox = useBoardStore((s) => s.deleteTextBox);
   const toggleNodeCompletion = useBoardStore((s) => s.toggleNodeCompletion);
   const incrementNumericMetric = useBoardStore((s) => s.incrementNumericMetric);
 
   const selectedNodeId = useUiStore((s) => s.selectedNodeId);
-  const hoveredNodeId = useUiStore((s) => s.hoveredNodeId);
   const isInspectorOpen = useUiStore((s) => s.isInspectorOpen);
   const isEditMode = useUiStore((s) => s.isEditMode);
   const snapToGrid = useUiStore((s) => s.snapToGrid);
@@ -160,13 +158,13 @@ function SkillTreeCanvasInner() {
   const selectNode = useUiStore((s) => s.selectNode);
   const setHoveredNode = useUiStore((s) => s.setHoveredNode);
   const setInspectorOpen = useUiStore((s) => s.setInspectorOpen);
-  const setZoomFromViewportScale = useUiStore((s) => s.setZoomFromViewportScale);
   const focusCanvasRequest = useUiStore((s) => s.focusCanvasRequest);
   const rejectedCycleFeedback = useUiStore((s) => s.rejectedCycleFeedback);
   const plusDragSession = useUiStore((s) => s.plusDragSession);
   const clearPlusDrag = useUiStore((s) => s.clearPlusDrag);
+  const setEditingTextBoxId = useUiStore((s) => s.setEditingTextBoxId);
 
-  const [rfNodes, setRfNodes] = useState<SkillFlowNode[]>([]);
+  const [rfNodes, setRfNodes] = useState<CanvasFlowNode[]>([]);
   const [rfEdges, setRfEdges] = useState<PrerequisiteFlowEdge[]>([]);
   const [draftLine, setDraftLine] = useState<DraftConnectionLine | null>(null);
   const [isRotateKeyHeld, setIsRotateKeyHeld] = useState(false);
@@ -178,9 +176,43 @@ function SkillTreeCanvasInner() {
   const hoverLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cameraCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastBoardIdRef = useRef<string | null>(null);
+  const prevSelectedNodeIdRef = useRef<string | null>(selectedNodeId);
+  const keepMultiSelectRef = useRef(false);
+  const selectionDrivenByCanvasRef = useRef(false);
+  const pendingSelectTextBoxIdRef = useRef<string | null>(null);
+  const rotateDragCleanupRef = useRef<(() => void) | null>(null);
+  const initialMapPositionsRef = useRef<{
+    boardId: string;
+    positions: Record<string, { x: number; y: number }>;
+  } | null>(null);
+
+  useEffect(() => {
+    const boardId = activeBoard?.id;
+    if (!boardId) return;
+    if (initialMapPositionsRef.current?.boardId === boardId) return;
+    if (storeNodes.length === 0 && storeTextBoxes.length === 0) return;
+
+    const positions: Record<string, { x: number; y: number }> = {};
+    for (const n of storeNodes) {
+      positions[n.id] = { x: n.positionX, y: n.positionY };
+    }
+    for (const tb of storeTextBoxes) {
+      positions[tb.id] = { x: tb.positionX, y: tb.positionY };
+    }
+    initialMapPositionsRef.current = { boardId, positions };
+  }, [activeBoard?.id, storeNodes, storeTextBoxes]);
+
+  useEffect(
+    () => () => {
+      if (hoverDwellTimerRef.current) clearTimeout(hoverDwellTimerRef.current);
+      if (hoverLeaveTimerRef.current) clearTimeout(hoverLeaveTimerRef.current);
+      if (cameraCooldownTimerRef.current) clearTimeout(cameraCooldownTimerRef.current);
+      rotateDragCleanupRef.current?.();
+    },
+    [],
+  );
 
   const layoutDirection = activeBoard?.layoutDirection ?? "TB";
-  const activeFocusNodeId = hoveredNodeId ?? selectedNodeId;
 
   const centerOnNodeSmoothly = useCallback(
     (nodeId: string) => {
@@ -207,67 +239,17 @@ function SkillTreeCanvasInner() {
     [storeNodes, getZoom, setCenter],
   );
 
-  // Precompute upcoming trails map & total downstream counts per node (independent of hover/selection)
-  const { upcomingByNodeId, downstreamTotalByNodeId } = useMemo(() => {
-    const nodeMap = new Map(storeNodes.map((n) => [n.id, n]));
-    const upcomingMap = new Map<string, UpcomingTrailPreview[]>();
-
-    for (const n of storeNodes) {
-      upcomingMap.set(n.id, []);
-    }
-
+  // Precompute prerequisite parent IDs per node so SkillNodeCard can check hover targets locally
+  const parentIdsByNodeId = useMemo(() => {
+    const map = new Map<string, string[]>();
     for (const e of storeEdges) {
       if (e.edgeKind !== "prerequisite") continue;
-      const child = nodeMap.get(e.targetNodeId);
-      if (!child) continue;
-      const childState = evaluation.evaluations[child.id]?.computedState ?? "locked";
-      upcomingMap.get(e.sourceNodeId)?.push({
-        id: child.id,
-        title: child.title,
-        state: childState,
-      });
+      const list = map.get(e.targetNodeId);
+      if (list) list.push(e.sourceNodeId);
+      else map.set(e.targetNodeId, [e.sourceNodeId]);
     }
-
-    // Total downstream nodes (all states) via BFS
-    const adj = new Map<string, string[]>();
-    for (const e of storeEdges) {
-      if (e.edgeKind !== "prerequisite") continue;
-      const list = adj.get(e.sourceNodeId);
-      if (list) list.push(e.targetNodeId);
-      else adj.set(e.sourceNodeId, [e.targetNodeId]);
-    }
-
-    const totalMap = new Map<string, number>();
-    for (const n of storeNodes) {
-      const visited = new Set<string>([n.id]);
-      const queue = [...(adj.get(n.id) ?? [])];
-      let head = 0;
-      while (head < queue.length) {
-        const curr = queue[head++]!;
-        if (visited.has(curr)) continue;
-        visited.add(curr);
-        for (const next of adj.get(curr) ?? []) {
-          if (!visited.has(next)) queue.push(next);
-        }
-      }
-      totalMap.set(n.id, visited.size - 1);
-    }
-
-    void computeDownstreamLeverage;
-
-    return {
-      upcomingByNodeId: upcomingMap,
-      downstreamTotalByNodeId: totalMap,
-    };
-  }, [storeNodes, storeEdges, evaluation.evaluations]);
-
-  const upcomingTargetSet = useMemo(
-    () =>
-      new Set<string>(
-        activeFocusNodeId ? (upcomingByNodeId.get(activeFocusNodeId) ?? []).map((u) => u.id) : [],
-      ),
-    [upcomingByNodeId, activeFocusNodeId],
-  );
+    return map;
+  }, [storeEdges]);
 
   const cycleSet = useMemo(
     () => new Set(rejectedCycleFeedback?.cycleNodeIds ?? []),
@@ -280,57 +262,88 @@ function SkillTreeCanvasInner() {
     [evaluation.illuminatedEdgeIds],
   );
 
-  // Sync store nodes -> React Flow circular nodes
+  // Sync store nodes & text boxes -> React Flow nodes while preserving File-Explorer style multi-selection
   useEffect(() => {
     if (isDraggingRef.current) return;
 
-    const nextFlowNodes: SkillFlowNode[] = storeNodes.map((node) => {
-      const ev = evaluation.evaluations[node.id] ?? {
-        nodeId: node.id,
-        computedState: "available",
-        isTopologicallyUnlocked: true,
-        isPausedWithProgress: false,
-        satisfiedPrereqCount: 0,
-        totalPrereqCount: 0,
-        requiredPrereqCount: 0,
-        progressFraction: 0,
-        progressLabel: null,
-      };
+    const storeSelectionChanged = prevSelectedNodeIdRef.current !== selectedNodeId;
+    prevSelectedNodeIdRef.current = selectedNodeId;
+    const keepExistingMulti = keepMultiSelectRef.current;
+    keepMultiSelectRef.current = false;
+    const drivenByCanvas = selectionDrivenByCanvasRef.current;
+    selectionDrivenByCanvasRef.current = false;
+    const newlyCreatedTbId = pendingSelectTextBoxIdRef.current;
+    pendingSelectTextBoxIdRef.current = null;
 
-      return {
-        id: node.id,
-        type: "skillNode",
-        position: { x: node.positionX, y: node.positionY },
-        selected: node.id === selectedNodeId,
+    setRfNodes((prevNodes) => {
+      const prevSelectedMap = new Map(prevNodes.map((pn) => [pn.id, Boolean(pn.selected)]));
+      const isInitialSync = prevNodes.length === 0;
+
+      const skillFlowNodes: CanvasFlowNode[] = storeNodes.map((node) => {
+        const ev = evaluation.evaluations[node.id] ?? {
+          nodeId: node.id,
+          computedState: "available",
+          isTopologicallyUnlocked: true,
+          isPausedWithProgress: false,
+          satisfiedPrereqCount: 0,
+          totalPrereqCount: 0,
+          requiredPrereqCount: 0,
+          progressFraction: 0,
+          progressLabel: null,
+        };
+
+        const isSelected =
+          isInitialSync || (storeSelectionChanged && !drivenByCanvas)
+            ? selectedNodeId === null
+              ? false
+              : keepExistingMulti
+                ? Boolean(prevSelectedMap.get(node.id)) || node.id === selectedNodeId
+                : node.id === selectedNodeId
+            : Boolean(prevSelectedMap.get(node.id));
+
+        return {
+          id: node.id,
+          type: "skillNode",
+          position: { x: node.positionX, y: node.positionY },
+          selected: isSelected,
+          data: {
+            trailNode: node,
+            evaluation: ev,
+            layoutDirection,
+            parentIds: parentIdsByNodeId.get(node.id) ?? [],
+            isRecentlyUnlocked: unlockedSet.has(node.id),
+            isCycleHighlighted: cycleSet.has(node.id),
+          },
+        };
+      });
+
+      const textBoxFlowNodes: CanvasFlowNode[] = storeTextBoxes.map((tb) => ({
+        id: tb.id,
+        type: "textBoxNode",
+        position: { x: tb.positionX, y: tb.positionY },
+        selected: newlyCreatedTbId
+          ? tb.id === newlyCreatedTbId
+          : Boolean(prevSelectedMap.get(tb.id)),
+        connectable: false,
         data: {
-          trailNode: node,
-          evaluation: ev,
-          layoutDirection,
-          upcomingTrails: upcomingByNodeId.get(node.id) ?? [],
-          totalDownstreamCount: downstreamTotalByNodeId.get(node.id) ?? 0,
-          isHovered: node.id === hoveredNodeId,
-          isUpcomingTarget: upcomingTargetSet.has(node.id),
-          isRecentlyUnlocked: unlockedSet.has(node.id),
-          isCycleHighlighted: cycleSet.has(node.id),
+          textBox: tb,
         },
-      };
-    });
+      }));
 
-    setRfNodes(nextFlowNodes);
+      return [...skillFlowNodes, ...textBoxFlowNodes];
+    });
   }, [
     storeNodes,
+    storeTextBoxes,
     evaluation,
     selectedNodeId,
-    hoveredNodeId,
     layoutDirection,
-    upcomingByNodeId,
-    downstreamTotalByNodeId,
-    upcomingTargetSet,
+    parentIdsByNodeId,
     unlockedSet,
     cycleSet,
   ]);
 
-  // Sync store edges -> React Flow edges (highlighting upcoming trails from hovered/selected node)
+  // Sync store edges -> React Flow edges
   useEffect(() => {
     const nodeMap = new Map(storeNodes.map((n) => [n.id, n]));
 
@@ -340,10 +353,6 @@ function SkillTreeCanvasInner() {
       return storeEdges.map((edge) => {
         const targetNode = nodeMap.get(edge.targetNodeId);
         const sourceEval = evaluation.evaluations[edge.sourceNodeId];
-        const isUpcomingHighlight =
-          Boolean(activeFocusNodeId) &&
-          edge.edgeKind === "prerequisite" &&
-          edge.sourceNodeId === activeFocusNodeId;
 
         return {
           id: edge.id,
@@ -358,13 +367,12 @@ function SkillTreeCanvasInner() {
             sourceState: sourceEval?.computedState ?? "locked",
             targetUnlockMode: targetNode?.unlockMode ?? "ALL",
             isIlluminated: illuminatedSet.has(edge.id),
-            isUpcomingHighlight,
             isPulsing: pulseEdgeSet.has(edge.id),
           },
         };
       });
     });
-  }, [storeEdges, storeNodes, evaluation, illuminatedSet, pulseEdgeSet, activeFocusNodeId]);
+  }, [storeEdges, storeNodes, evaluation, illuminatedSet, pulseEdgeSet]);
 
   // Fit view cleanly when switching boards
   useEffect(() => {
@@ -390,8 +398,20 @@ function SkillTreeCanvasInner() {
   // Keyboard F shortcut to Fit View
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        targetEl?.isContentEditable
+      ) {
+        return;
+      }
+      const ui = useUiStore.getState();
+      if (ui.isCommandOpen || ui.isNewGoalModalOpen || ui.isLauncherOpen || ui.confirmDialog) {
+        return;
+      }
       if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         void fitView({ padding: 0.24, maxZoom: 1.1, duration: 300 });
@@ -401,9 +421,40 @@ function SkillTreeCanvasInner() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [fitView]);
 
-  const onNodesChange: OnNodesChange<SkillFlowNode> = useCallback((changes) => {
-    setRfNodes((nds) => applyNodeChanges(changes, nds));
-  }, []);
+  const onNodesChange: OnNodesChange<CanvasFlowNode> = useCallback(
+    (changes) => {
+      const textBoxIds = new Set(storeTextBoxes.map((tb) => tb.id));
+      const selectChanges = changes.filter((ch) => ch.type === "select");
+      const filteredChanges = changes.filter((ch) => {
+        if (ch.type === "remove") {
+          if (textBoxIds.has(ch.id)) {
+            deleteTextBox(ch.id);
+            return true;
+          }
+          return false;
+        }
+        return true;
+      });
+      if (filteredChanges.length > 0) {
+        if (selectChanges.length > 0) {
+          selectionDrivenByCanvasRef.current = true;
+          const activeSelectedId = useUiStore.getState().selectedNodeId;
+          if (
+            activeSelectedId &&
+            selectChanges.some(
+              (sc) => sc.type === "select" && sc.id === activeSelectedId && !sc.selected,
+            )
+          ) {
+            queueMicrotask(() => {
+              useUiStore.getState().selectNode(null);
+            });
+          }
+        }
+        setRfNodes((nds) => applyNodeChanges(filteredChanges, nds));
+      }
+    },
+    [storeTextBoxes, deleteTextBox],
+  );
 
   const onEdgesChange: OnEdgesChange<PrerequisiteFlowEdge> = useCallback(
     (changes) => {
@@ -425,15 +476,10 @@ function SkillTreeCanvasInner() {
     [connectNodes],
   );
 
-  const onMove: OnMove = useCallback(
-    (_event, viewport) => {
-      setZoomFromViewportScale(viewport.zoom);
-    },
-    [setZoomFromViewportScale],
-  );
-
-  const handleNodeMouseEnter: NodeMouseHandler<SkillFlowNode> = useCallback(
+  const handleNodeMouseEnter: NodeMouseHandler<CanvasFlowNode> = useCallback(
     (_event, node) => {
+      if (node.type !== "skillNode") return;
+      if (useUiStore.getState().isEditMode) return;
       if (hoverLeaveTimerRef.current) {
         clearTimeout(hoverLeaveTimerRef.current);
         hoverLeaveTimerRef.current = null;
@@ -455,8 +501,9 @@ function SkillTreeCanvasInner() {
     [autoCenterOnHover, selectNode, centerOnNodeSmoothly, setHoveredNode],
   );
 
-  const handleNodeMouseLeave: NodeMouseHandler<SkillFlowNode> = useCallback(
+  const handleNodeMouseLeave: NodeMouseHandler<CanvasFlowNode> = useCallback(
     (_event, node) => {
+      if (node.type !== "skillNode") return;
       if (hoverDwellTimerRef.current) {
         clearTimeout(hoverDwellTimerRef.current);
         hoverDwellTimerRef.current = null;
@@ -477,11 +524,39 @@ function SkillTreeCanvasInner() {
     void fitView({ padding: 0.24, maxZoom: 1.1, duration: 300 });
   }, [fitView]);
 
+  const handleAddTextBox = useCallback(() => {
+    const rect = canvasContainerRef.current?.getBoundingClientRect();
+    const pos = rect
+      ? screenToFlowPosition({
+          x: rect.left + rect.width / 2 - 110,
+          y: rect.top + rect.height / 2 - 28,
+        })
+      : undefined;
+    const id = addTextBox(pos);
+    if (id) {
+      pendingSelectTextBoxIdRef.current = id;
+      selectNode(null);
+      setEditingTextBoxId(id);
+    }
+  }, [screenToFlowPosition, addTextBox, selectNode, setEditingTextBoxId]);
+
   // Hold "R" + drag anywhere on the canvas to rotate all nodes around the map centroid
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        targetEl?.isContentEditable
+      ) {
+        return;
+      }
+      const ui = useUiStore.getState();
+      if (ui.isCommandOpen || ui.isNewGoalModalOpen || ui.isLauncherOpen || ui.confirmDialog) {
+        return;
+      }
       if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "r") {
         setIsRotateKeyHeld(true);
       }
@@ -505,26 +580,34 @@ function SkillTreeCanvasInner() {
 
   const handleRotatePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!isRotateKeyHeld || e.button !== 0 || storeNodes.length === 0) return;
+      const totalItems = storeNodes.length + storeTextBoxes.length;
+      if (!isRotateKeyHeld || e.button !== 0 || totalItems === 0) return;
       e.preventDefault();
       e.stopPropagation();
 
-      // Compute centroid in flow coordinates
+      // Compute centroid in flow coordinates across skill nodes and text boxes
       let sumX = 0;
       let sumY = 0;
       for (const n of storeNodes) {
         sumX += n.positionX;
         sumY += n.positionY;
       }
-      const cx = sumX / storeNodes.length;
-      const cy = sumY / storeNodes.length;
+      for (const tb of storeTextBoxes) {
+        sumX += tb.positionX;
+        sumY += tb.positionY;
+      }
+      const cx = sumX / totalItems;
+      const cy = sumY / totalItems;
 
       const rect = canvasContainerRef.current?.getBoundingClientRect();
       const pivotClientX = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
       const pivotClientY = rect ? rect.top + rect.height / 2 : window.innerHeight / 2;
       const startAngle = Math.atan2(e.clientY - pivotClientY, e.clientX - pivotClientX);
 
-      const snapshot = storeNodes.map((n) => ({ id: n.id, x: n.positionX, y: n.positionY }));
+      const snapshot = [
+        ...storeNodes.map((n) => ({ id: n.id, x: n.positionX, y: n.positionY })),
+        ...storeTextBoxes.map((tb) => ({ id: tb.id, x: tb.positionX, y: tb.positionY })),
+      ];
       let latestPositions: Record<string, { x: number; y: number }> = {};
 
       isDraggingRef.current = true;
@@ -553,19 +636,57 @@ function SkillTreeCanvasInner() {
         );
       };
 
-      const onUp = () => {
+      const cleanup = () => {
         isDraggingRef.current = false;
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", cleanup);
+        if (rotateDragCleanupRef.current === cleanup) {
+          rotateDragCleanupRef.current = null;
+        }
+      };
+
+      const onUp = () => {
+        cleanup();
         if (Object.keys(latestPositions).length > 0) {
           commitNodePositions(latestPositions);
         }
       };
 
+      rotateDragCleanupRef.current?.();
+      rotateDragCleanupRef.current = cleanup;
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp, { once: true });
+      window.addEventListener("pointercancel", cleanup, { once: true });
     },
-    [isRotateKeyHeld, storeNodes, commitNodePositions],
+    [isRotateKeyHeld, storeNodes, storeTextBoxes, commitNodePositions],
+  );
+
+  const handleRotateDoubleClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!isRotateKeyHeld || !activeBoard?.id) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const baseline = initialMapPositionsRef.current;
+      if (baseline && baseline.boardId === activeBoard.id) {
+        const resetUpdates: Record<string, { x: number; y: number }> = {};
+        for (const n of storeNodes) {
+          const orig = baseline.positions[n.id];
+          if (orig) resetUpdates[n.id] = orig;
+        }
+        for (const tb of storeTextBoxes) {
+          const orig = baseline.positions[tb.id];
+          if (orig) resetUpdates[tb.id] = orig;
+        }
+        if (Object.keys(resetUpdates).length > 0) {
+          commitNodePositions(resetUpdates);
+        }
+      }
+
+      void fitView({ padding: 0.24, maxZoom: 1.1, duration: 300 });
+    },
+    [isRotateKeyHeld, activeBoard?.id, storeNodes, storeTextBoxes, commitNodePositions, fitView],
   );
 
   // Hold "+" to drag-connect to another node (with snap), or quick-click "+" to branch child
@@ -633,7 +754,14 @@ function SkillTreeCanvasInner() {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
     };
-  }, [plusDragSession, storeNodes, screenToFlowPosition, connectNodes, spawnChildNode, clearPlusDrag]);
+  }, [
+    plusDragSession,
+    storeNodes,
+    screenToFlowPosition,
+    connectNodes,
+    spawnChildNode,
+    clearPlusDrag,
+  ]);
 
   const selectedNode = useMemo(
     () => storeNodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -647,20 +775,21 @@ function SkillTreeCanvasInner() {
     <div
       ref={canvasContainerRef}
       onPointerDownCapture={handleRotatePointerDown}
-      className={`relative h-full w-full flex-1 overflow-hidden bg-[#F7F7F7] transition-colors duration-200 dark:bg-[#22252A] ${
+      onDoubleClickCapture={handleRotateDoubleClick}
+      className={`relative h-full w-full flex-1 overflow-hidden bg-canvas transition-colors duration-200 ${
         isRotateKeyHeld ? "cursor-crosshair" : ""
       }`}
     >
       {/* Rotate Mode Pill Indicator */}
       {isRotateKeyHeld && (
-        <div className="animate-pill-enter pointer-events-none absolute left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-[#393E46]/15 bg-white/95 px-3.5 py-1.5 text-[12px] font-medium text-[#393E46] shadow-[0_8px_24px_rgba(57,62,70,0.12)] backdrop-blur-md dark:border-[#F7F7F7]/15 dark:bg-[#2B2F36]/95 dark:text-[#F7F7F7]">
-          <RotateCw className="h-3.5 w-3.5 text-[#929AAB]" />
-          <span>Drag to rotate map</span>
+        <div className="animate-pill-enter pointer-events-none absolute left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-hairline bg-card/95 px-3.5 py-1.5 text-xs font-medium text-ink shadow-[0_8px_24px_rgba(57,62,70,0.12)] backdrop-blur-md">
+          <RotateCw className="h-3.5 w-3.5 text-muted" />
+          <span>Drag to rotate map · Double-click to reset</span>
         </div>
       )}
       {/* Cycle Detection Alert Banner */}
       {rejectedCycleFeedback && (
-        <div className="animate-pill-enter pointer-events-none absolute left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-red-500/25 bg-white/95 px-3.5 py-2 text-[12.5px] font-medium text-red-700 shadow-[0_8px_24px_rgba(57,62,70,0.12)] backdrop-blur-md dark:border-red-400/30 dark:bg-[#2B2F36]/95 dark:text-red-300">
+        <div className="animate-pill-enter pointer-events-none absolute left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-red-500/25 bg-card/95 px-3.5 py-2 text-[13px] font-medium text-red-700 shadow-[0_8px_24px_rgba(57,62,70,0.12)] backdrop-blur-md dark:border-red-400/30 dark:text-red-300">
           <AlertTriangle className="h-4 w-4 shrink-0 text-red-500 dark:text-red-400" />
           <span>{rejectedCycleFeedback.message}</span>
         </div>
@@ -670,13 +799,11 @@ function SkillTreeCanvasInner() {
       {selectedNode && selectedEval && (
         <div
           key={selectedNode.id}
-          className="animate-pill-enter pointer-events-auto absolute right-4 top-4 z-20 flex items-center gap-2 rounded-xl border border-[#393E46]/12 bg-white/92 px-3.5 py-2 shadow-[0_8px_24px_rgba(57,62,70,0.10),0_1px_3px_rgba(57,62,70,0.06)] backdrop-blur-md dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]/92 dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
+          className="animate-pill-enter pointer-events-auto absolute right-4 top-4 z-20 flex items-center gap-2 rounded-xl border border-hairline bg-card/92 px-3.5 py-2 shadow-[0_8px_24px_rgba(57,62,70,0.10),0_1px_3px_rgba(57,62,70,0.06)] backdrop-blur-md dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
         >
           <div className="mr-1 max-w-[180px]">
-            <div className="truncate text-[12.5px] font-semibold text-[#393E46] dark:text-[#F7F7F7]">
-              {selectedNode.title}
-            </div>
-            <div className="font-mono-tabular text-[10.5px] text-[#929AAB]">
+            <div className="truncate text-[13px] font-semibold text-ink">{selectedNode.title}</div>
+            <div className="font-mono-tabular text-[11px] text-muted">
               {selectedEval.progressLabel ?? selectedEval.computedState.replace("_", " ")}
             </div>
           </div>
@@ -688,7 +815,7 @@ function SkillTreeCanvasInner() {
               <button
                 type="button"
                 onClick={() => incrementNumericMetric(selectedNode.id, 1)}
-                className="font-mono-tabular inline-flex items-center gap-1 rounded-lg border border-[#393E46]/18 bg-[#EEEEEE] px-2.5 py-1 text-[11.5px] font-medium text-[#393E46] hover:bg-[#393E46] hover:text-[#F7F7F7] dark:border-[#F7F7F7]/15 dark:bg-[#393E46] dark:text-[#F7F7F7] dark:hover:bg-[#EEEEEE] dark:hover:text-[#22252A]"
+                className="btn-press font-mono-tabular inline-flex items-center gap-1 rounded-lg border border-strong bg-subtle px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-contrast hover:text-on-contrast"
               >
                 <Plus className="h-3 w-3" />1
               </button>
@@ -698,11 +825,11 @@ function SkillTreeCanvasInner() {
             <button
               type="button"
               onClick={() => toggleNodeCompletion(selectedNode.id)}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+              className={`btn-press inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
                 selectedEval.computedState === "completed" ||
                 selectedEval.computedState === "mastered"
-                  ? "border border-[#393E46]/15 bg-[#EEEEEE] text-[#393E46] hover:bg-[#E4E4E4] dark:border-[#F7F7F7]/15 dark:bg-[#393E46] dark:text-[#F7F7F7] dark:hover:bg-[#454B55]"
-                  : "bg-[#393E46] text-[#F7F7F7] shadow-sm hover:bg-[#2B2F36] dark:bg-[#EEEEEE] dark:text-[#22252A] dark:hover:bg-white"
+                  ? "border border-hairline bg-subtle text-ink hover:bg-hover"
+                  : "bg-contrast text-on-contrast shadow-sm hover:bg-contrast-hover"
               }`}
             >
               <Check className="h-3.5 w-3.5 stroke-[2.5]" />
@@ -719,10 +846,10 @@ function SkillTreeCanvasInner() {
             <button
               type="button"
               onClick={() => setInspectorOpen(!isInspectorOpen)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+              className={`btn-press inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                 isInspectorOpen
-                  ? "border-[#393E46] bg-[#393E46] text-[#F7F7F7] dark:border-[#EEEEEE] dark:bg-[#EEEEEE] dark:text-[#22252A]"
-                  : "border-[#393E46]/15 bg-[#F7F7F7] text-[#393E46] hover:bg-[#EEEEEE] dark:border-[#F7F7F7]/15 dark:bg-[#22252A] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
+                  ? "border-ink bg-contrast text-on-contrast"
+                  : "border-hairline bg-canvas text-ink hover:bg-subtle"
               }`}
             >
               <SlidersHorizontal className="h-3 w-3" />
@@ -740,14 +867,27 @@ function SkillTreeCanvasInner() {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
-        onMove={onMove}
         onNodeMouseEnter={handleNodeMouseEnter}
         onNodeMouseLeave={handleNodeMouseLeave}
-        onNodeClick={(_e, node) => {
-          selectNode(node.id, { openInspector: isEditMode });
-          centerOnNodeSmoothly(node.id);
+        onNodeClick={(e, node) => {
+          const isModifier = e.shiftKey || e.ctrlKey || e.metaKey;
+          if (node.type !== "skillNode") {
+            if (!isModifier) {
+              selectNode(null);
+            }
+            return;
+          }
+          setEditingTextBoxId(null);
+          if (isModifier) {
+            keepMultiSelectRef.current = true;
+          }
+          selectNode(node.id, { openInspector: isEditMode && !isModifier });
+          if (!isModifier) {
+            centerOnNodeSmoothly(node.id);
+          }
         }}
         onNodeDoubleClick={(_e, node) => {
+          if (node.type !== "skillNode") return;
           if (isEditMode) {
             selectNode(node.id, { openInspector: true });
             centerOnNodeSmoothly(node.id);
@@ -771,6 +911,7 @@ function SkillTreeCanvasInner() {
         onPaneClick={() => {
           selectNode(null);
           setHoveredNode(null);
+          setEditingTextBoxId(null);
         }}
         onNodeDragStart={() => {
           isDraggingRef.current = true;
@@ -827,6 +968,9 @@ function SkillTreeCanvasInner() {
           className="hidden md:block"
           maskColor={isDark ? "rgba(34, 37, 42, 0.72)" : "rgba(238, 238, 238, 0.72)"}
           nodeColor={(node) => {
+            if (node.type === "textBoxNode") {
+              return isDark ? "rgba(146, 154, 171, 0.32)" : "rgba(146, 154, 171, 0.4)";
+            }
             const st = (node as SkillFlowNode).data?.evaluation?.computedState;
             if (st === "mastered" || st === "completed") return isDark ? "#EEEEEE" : "#393E46";
             if (st === "in_progress") return "#D97706";
@@ -836,7 +980,35 @@ function SkillTreeCanvasInner() {
         />
       </ReactFlow>
 
-      <CanvasDock onFitView={handleFitView} />
+      {/* Minimalist Bottom-Left Editing Controls Hint Panel */}
+      {isEditMode && (
+        <div className="pointer-events-none absolute bottom-5 left-4 z-20 hidden rounded-xl border border-ink/10 bg-card/86 px-3 py-2 text-[11px] shadow-md backdrop-blur-md dark:bg-panel/88 sm:block">
+          <div className="space-y-1 text-body">
+            <div className="flex items-center justify-between gap-4">
+              <span className="font-medium text-ink">Hold M1</span>
+              <span>Select</span>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <span className="font-medium text-ink">Drag selection</span>
+              <span>Move</span>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <span className="font-medium text-ink">Hold M3</span>
+              <span>Pan view</span>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <span className="font-medium text-ink">Hold R + Drag</span>
+              <span>Rotate (2×Click reset)</span>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <span className="font-medium text-ink">Hold +</span>
+              <span>Connect</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <CanvasDock onFitView={handleFitView} onAddTextBox={handleAddTextBox} />
     </div>
   );
 }

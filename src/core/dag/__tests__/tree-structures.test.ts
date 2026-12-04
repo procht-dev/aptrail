@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeAndInstantiatePortableBoard } from "../../portable/sanitizer";
 import {
   TREE_STRUCTURES,
   buildTreeStructureDocument,
 } from "../../../features/templates/tree-structures";
+import { sanitizeAndInstantiatePortableBoard } from "../../portable/sanitizer";
 import { evaluateGraph } from "../unlock-engine";
 
 describe("Tree Structure Templates", () => {
@@ -33,9 +33,9 @@ describe("Tree Structure Templates", () => {
     expect(scaled.edges).toHaveLength(14);
   });
 
-  it("falls back to Untitled Goal when title is blank", () => {
+  it("falls back to Untitled Map when title is blank", () => {
     const doc = buildTreeStructureDocument("blank", "   ", "TB");
-    expect(doc.board.title).toBe("Untitled Goal");
-    expect(doc.nodes[0]?.title).toBe("Untitled Goal");
+    expect(doc.board.title).toBe("Untitled Map");
+    expect(doc.nodes[0]?.title).toBe("Untitled Map");
   });
 });

@@ -26,8 +26,6 @@
         "noNonNullAssertion": "off"
       },
       "a11y": {
-        "useKeyWithClickEvents": "off",
-        "noLabelWithoutControl": "off",
         "noAutofocus": "off"
       }
     }

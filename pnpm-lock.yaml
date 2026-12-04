@@ -20,9 +20,6 @@ importers:
       elkjs:
         specifier: ^0.10.0
         version: 0.10.2
-      immer:
-        specifier: ^10.1.1
-        version: 10.2.0
       lucide-react:
         specifier: ^0.511.0
         version: 0.511.0(react@19.3.1)
@@ -2135,7 +2132,8 @@ snapshots:
 
   graceful-fs@4.2.12: {}
 
-  immer@10.2.0: {}
+  immer@10.2.0:
+    optional: true
 
   jiti@2.7.0: {}
 

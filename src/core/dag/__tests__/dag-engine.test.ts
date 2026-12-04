@@ -6,6 +6,7 @@ import {
 } from "../../portable/sanitizer";
 import { canCreateEdge, topologicalSort } from "../cycle-detection";
 import { getActiveQuests, getNodeBreadcrumb } from "../graph-queries";
+import { buildCustomPositionsFromNodes, buildGraphPersistenceDelta } from "../history-diff";
 import type { ManualStatus, TrailBoard, TrailEdge, TrailNode, UnlockMode } from "../types";
 import { evaluateGraph } from "../unlock-engine";
 
@@ -193,6 +194,56 @@ describe("Portable .aptrail.json Round-Trip & Cycle Sanitizer", () => {
     expect(imported.edges).toHaveLength(1);
     expect(imported.board.id).not.toBe("board-orig");
     expect(topologicalSort(imported.nodes, imported.edges).isValidDag).toBe(true);
+  });
+
+  it("rejects unsafe javascript: resource URLs and data:text/html image URLs on import", () => {
+    const board: TrailBoard = {
+      id: "board-sec",
+      title: "Security Trail",
+      description: "",
+      icon: "compass",
+      layoutDirection: "RADIAL",
+      viewport: { x: 0, y: 0, zoom: 1 },
+      createdAt: "2026-11-25T12:00:00.000Z",
+      updatedAt: "2026-11-25T12:00:00.000Z",
+      deletedAt: null,
+    };
+    const nodes = [
+      makeNode("n1", {
+        resources: [{ id: "r1", title: "Valid", url: "https://example.com" }],
+      }),
+    ];
+    const doc = exportBoardToPortableJson(board, nodes, []);
+
+    const badResourceDoc = structuredClone(doc);
+    badResourceDoc.nodes[0]!.resources.push({
+      id: "r2",
+      title: "XSS",
+      url: "javascript:alert(1)",
+    });
+    expect(() => sanitizeAndInstantiatePortableBoard(badResourceDoc)).toThrow();
+
+    const badImageDoc = structuredClone(doc);
+    badImageDoc.nodes[0]!.imageUrl = "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==";
+    expect(() => sanitizeAndInstantiatePortableBoard(badImageDoc)).toThrow();
+  });
+});
+
+describe("Undo/Redo Persistence Delta Helper", () => {
+  it("tombstones undone nodes and edges while restoring target snapshot positions", () => {
+    const n1 = makeNode("n1", { positionX: 10, positionY: 20 });
+    const n2 = makeNode("n2", { positionX: 100, positionY: 200 });
+    const e12 = makeEdge("n1", "n2");
+
+    const now = "2026-12-04T00:00:00.000Z";
+    const nodeDelta = buildGraphPersistenceDelta([n1, n2], [n1], now);
+    const edgeDelta = buildGraphPersistenceDelta([e12], [], now);
+
+    expect(nodeDelta.find((n) => n.id === "n1")?.deletedAt).toBeNull();
+    expect(nodeDelta.find((n) => n.id === "n2")?.deletedAt).toBe(now);
+    expect(edgeDelta).toHaveLength(1);
+    expect(edgeDelta[0]?.deletedAt).toBe(now);
+    expect(buildCustomPositionsFromNodes([n1])).toEqual({ n1: { x: 10, y: 20 } });
   });
 });
 

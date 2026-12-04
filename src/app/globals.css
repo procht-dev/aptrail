@@ -8,8 +8,14 @@
   --surface-canvas: #f7f7f7;
   --surface-panel: #eeeeee;
   --surface-card: #ffffff;
+  --surface-subtle: #f7f7f7;
+  --surface-hover: #eeeeee;
+  --surface-contrast: #393e46;
+  --surface-contrast-hover: #2b2f36;
   --ink-primary: #393e46;
-  --ink-secondary: #929aab;
+  --ink-body: #525866;
+  --ink-muted: #5a6270;
+  --ink-on-contrast: #f7f7f7;
   --border-hairline: rgba(57, 62, 70, 0.11);
   --border-strong: rgba(57, 62, 70, 0.24);
 
@@ -22,10 +28,32 @@
   --surface-canvas: #22252a;
   --surface-panel: #2b2f36;
   --surface-card: #323740;
+  --surface-subtle: #22252a;
+  --surface-hover: #393e46;
+  --surface-contrast: #eeeeee;
+  --surface-contrast-hover: #ffffff;
   --ink-primary: #f7f7f7;
-  --ink-secondary: #929aab;
+  --ink-body: #c5cbd6;
+  --ink-muted: #a5aebe;
+  --ink-on-contrast: #22252a;
   --border-hairline: rgba(247, 247, 247, 0.1);
   --border-strong: rgba(247, 247, 247, 0.22);
+}
+
+@theme inline {
+  --color-canvas: var(--surface-canvas);
+  --color-panel: var(--surface-panel);
+  --color-card: var(--surface-card);
+  --color-subtle: var(--surface-subtle);
+  --color-hover: var(--surface-hover);
+  --color-contrast: var(--surface-contrast);
+  --color-contrast-hover: var(--surface-contrast-hover);
+  --color-ink: var(--ink-primary);
+  --color-body: var(--ink-body);
+  --color-muted: var(--ink-muted);
+  --color-on-contrast: var(--ink-on-contrast);
+  --color-hairline: var(--border-hairline);
+  --color-strong: var(--border-strong);
 }
 
 * {
@@ -50,15 +78,21 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Tactile micro-press feedback for buttons */
-button:not(:disabled) {
+/* Scoped tactile micro-press feedback (never overrides inline positioned handles) */
+.btn-press {
   transition-property: color, background-color, border-color, box-shadow, opacity, transform;
   transition-duration: 140ms;
   transition-timing-function: var(--ease-out-quint);
 }
 
-button:not(:disabled):active {
+.btn-press:not(:disabled):active {
   transform: scale(0.975);
+}
+
+/* Global accessible keyboard focus indicator */
+:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
 }
 
 /* Clean light React Flow canvas */
@@ -95,10 +129,10 @@ button:not(:disabled):active {
   width: 8px;
   height: 8px;
   background-color: var(--surface-card);
-  border: 1.5px solid #929aab;
+  border: 1.5px solid var(--ink-muted);
   box-shadow: 0 1px 3px rgba(57, 62, 70, 0.14);
-  transition: transform 150ms var(--ease-out-quint), background-color 150ms ease,
-    border-color 150ms ease, opacity 150ms ease;
+  transition: transform 150ms var(--ease-out-quint), background-color 150ms ease, border-color 150ms
+    ease, opacity 150ms ease;
 }
 
 .react-flow__handle:hover {
@@ -109,12 +143,12 @@ button:not(:disabled):active {
 
 .react-flow__attribution {
   background: transparent !important;
-  color: rgba(146, 154, 171, 0.7) !important;
+  color: var(--ink-muted) !important;
   font-size: 10px !important;
 }
 
 .react-flow__attribution a {
-  color: #929aab !important;
+  color: var(--ink-muted) !important;
 }
 
 .react-flow__minimap {
@@ -147,11 +181,11 @@ button:not(:disabled):active {
   @keyframes hud-pop-in {
     0% {
       opacity: 0;
-      transform: translate(-50%, -4px) scale(0.965);
+      transform: translateY(-4px) scale(0.965);
     }
     100% {
       opacity: 1;
-      transform: translate(-50%, 0) scale(1);
+      transform: translateY(0) scale(1);
     }
   }
 

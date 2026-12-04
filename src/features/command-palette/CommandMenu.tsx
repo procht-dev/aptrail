@@ -1,5 +1,6 @@
 "use client";
 
+import { ModalDialog } from "@/components/ui/ModalDialog";
 import { useBoardStore } from "@/store/board-store";
 import { useUiStore } from "@/store/ui-store";
 import { Compass, Download, FolderPlus, ListChecks, Search } from "lucide-react";
@@ -7,6 +8,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 interface CommandMenuProps {
   onExportJson: () => void;
+}
+
+interface CommandItem {
+  id: string;
+  group: "action" | "node";
+  label: string;
+  shortcut?: string;
+  statusLabel?: string;
+  onSelect: () => void;
 }
 
 export function CommandMenu({ onExportJson }: CommandMenuProps) {
@@ -20,13 +30,15 @@ export function CommandMenu({ onExportJson }: CommandMenuProps) {
   const evaluation = useBoardStore((s) => s.evaluation);
 
   const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (isCommandOpen) {
-      setQuery("");
-      setTimeout(() => inputRef.current?.focus(), 10);
-    }
+    if (!isCommandOpen) return;
+    setQuery("");
+    setActiveIndex(0);
+    const timer = setTimeout(() => inputRef.current?.focus(), 10);
+    return () => clearTimeout(timer);
   }, [isCommandOpen]);
 
   const matchingNodes = useMemo(() => {
@@ -36,136 +48,212 @@ export function CommandMenu({ onExportJson }: CommandMenuProps) {
       .slice(0, 8);
   }, [nodes, query]);
 
-  if (!isCommandOpen) return null;
-
   const close = () => setCommandOpen(false);
 
+  const items = useMemo<CommandItem[]>(() => {
+    const list: CommandItem[] = [];
+    if (!query.trim()) {
+      list.push(
+        {
+          id: "cmd-view-canvas",
+          group: "action",
+          label: "Switch to Map canvas",
+          shortcut: "1",
+          onSelect: () => {
+            setActiveView("canvas");
+            setCommandOpen(false);
+          },
+        },
+        {
+          id: "cmd-view-quests",
+          group: "action",
+          label: "Switch to Active Quests",
+          shortcut: "2",
+          onSelect: () => {
+            setActiveView("quests");
+            setCommandOpen(false);
+          },
+        },
+        {
+          id: "cmd-new-template",
+          group: "action",
+          label: "New map from template or JSON",
+          onSelect: () => {
+            setCommandOpen(false);
+            setLauncherOpen(true);
+          },
+        },
+        {
+          id: "cmd-export-json",
+          group: "action",
+          label: "Export portable .aptrail.json",
+          onSelect: () => {
+            onExportJson();
+            setCommandOpen(false);
+          },
+        },
+      );
+    }
+
+    for (const n of matchingNodes) {
+      const st = evaluation.evaluations[n.id]?.computedState ?? "locked";
+      list.push({
+        id: `cmd-node-${n.id}`,
+        group: "node",
+        label: n.title,
+        statusLabel: st.replace("_", " "),
+        onSelect: () => {
+          requestLocateOnCanvas(n.id);
+          setCommandOpen(false);
+        },
+      });
+    }
+    return list;
+  }, [
+    query,
+    matchingNodes,
+    evaluation.evaluations,
+    setActiveView,
+    setCommandOpen,
+    setLauncherOpen,
+    onExportJson,
+    requestLocateOnCanvas,
+  ]);
+
+  const clampedIndex = items.length > 0 ? Math.min(activeIndex, items.length - 1) : -1;
+  const activeItem = clampedIndex >= 0 ? items[clampedIndex] : undefined;
+
+  const actionItems = items.filter((item) => item.group === "action");
+  const nodeItems = items.filter((item) => item.group === "node");
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (items.length === 0) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev + 1) % items.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev - 1 + items.length) % items.length);
+    } else if (e.key === "Enter" && activeItem) {
+      e.preventDefault();
+      activeItem.onSelect();
+    }
+  };
+
+  const renderActionIcon = (id: string) => {
+    if (id === "cmd-view-canvas") return <Compass className="h-4 w-4 text-muted" />;
+    if (id === "cmd-view-quests") return <ListChecks className="h-4 w-4 text-muted" />;
+    if (id === "cmd-new-template") return <FolderPlus className="h-4 w-4 text-muted" />;
+    return <Download className="h-4 w-4 text-muted" />;
+  };
+
   return (
-    <div
-      onClick={close}
-      className="animate-backdrop-fade fixed inset-0 z-50 flex items-start justify-center bg-[#393E46]/25 px-4 pt-[12vh] backdrop-blur-[3px] dark:bg-black/55"
+    <ModalDialog
+      isOpen={isCommandOpen}
+      onClose={close}
+      titleId="command-menu-title"
+      maxWidthClass="max-w-lg"
+      backdropPaddingClass="items-start px-4 pt-[12vh]"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="animate-modal-enter w-full max-w-lg overflow-hidden rounded-2xl border border-[#393E46]/12 bg-white shadow-[0_24px_60px_rgba(57,62,70,0.18),0_4px_14px_rgba(57,62,70,0.08)] dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:shadow-[0_28px_70px_rgba(0,0,0,0.62)]"
-      >
-        <div className="flex items-center gap-2.5 border-b border-[#EEEEEE] px-4 py-3.5 dark:border-[#393E46]">
-          <Search className="h-4 w-4 text-[#929AAB]" />
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to skill node or run command..."
-            className="w-full bg-transparent text-[14px] text-[#393E46] placeholder-[#929AAB] focus:outline-none dark:text-[#F7F7F7]"
-          />
-          <kbd className="font-mono-tabular rounded-md border border-[#393E46]/12 bg-[#EEEEEE] px-1.5 py-0.5 text-[10px] font-medium text-[#929AAB] dark:border-[#F7F7F7]/12 dark:bg-[#22252A]">
-            Esc
-          </kbd>
-        </div>
+      <h2 id="command-menu-title" className="sr-only">
+        Command palette
+      </h2>
+      <div className="flex items-center gap-2.5 border-b border-hairline px-4 py-3.5">
+        <Search className="h-4 w-4 text-muted" aria-hidden="true" />
+        <input
+          ref={inputRef}
+          type="text"
+          aria-controls="command-menu-listbox"
+          aria-activedescendant={activeItem?.id}
+          aria-label="Search commands and milestones"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setActiveIndex(0);
+          }}
+          onKeyDown={handleInputKeyDown}
+          placeholder="Jump to node or run command..."
+          className="w-full bg-transparent text-sm text-ink placeholder-muted focus:outline-none"
+        />
+        <kbd className="font-mono-tabular rounded-md border border-ink/12 bg-panel px-1.5 py-0.5 text-[11px] font-medium text-muted dark:bg-subtle">
+          Esc
+        </kbd>
+      </div>
 
-        <div className="max-h-[60vh] overflow-y-auto p-2">
-          {!query.trim() && (
-            <div className="mb-2">
-              <div className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#929AAB]">
-                Actions
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveView("canvas");
-                  close();
-                }}
-                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[13px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <Compass className="h-4 w-4 text-[#929AAB]" />
-                  Switch to Skill Trail canvas
-                </span>
-                <kbd className="font-mono-tabular rounded bg-[#F7F7F7] px-1.5 py-0.5 text-[10.5px] text-[#929AAB] dark:bg-[#22252A]">
-                  1
-                </kbd>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveView("quests");
-                  close();
-                }}
-                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[13px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <ListChecks className="h-4 w-4 text-[#929AAB]" />
-                  Switch to Active Quests
-                </span>
-                <kbd className="font-mono-tabular rounded bg-[#F7F7F7] px-1.5 py-0.5 text-[10.5px] text-[#929AAB] dark:bg-[#22252A]">
-                  2
-                </kbd>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  close();
-                  setLauncherOpen(true);
-                }}
-                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[13px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <FolderPlus className="h-4 w-4 text-[#929AAB]" />
-                  New trail from template or JSON
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onExportJson();
-                  close();
-                }}
-                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[13px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <Download className="h-4 w-4 text-[#929AAB]" />
-                  Export portable .aptrail.json
-                </span>
-              </button>
+      <div id="command-menu-listbox" className="max-h-[60vh] overflow-y-auto p-2">
+        {actionItems.length > 0 && (
+          <div className="mb-2">
+            <div className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">
+              Actions
             </div>
-          )}
-
-          <div>
-            <div className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#929AAB]">
-              Trail milestones
-            </div>
-            {matchingNodes.length === 0 ? (
-              <p className="px-2.5 py-4 text-[13px] text-[#929AAB]">
-                No milestones match &ldquo;{query}&rdquo;.
-              </p>
-            ) : (
-              matchingNodes.map((n) => {
-                const st = evaluation.evaluations[n.id]?.computedState ?? "locked";
-                return (
-                  <button
-                    key={n.id}
-                    type="button"
-                    onClick={() => {
-                      requestLocateOnCanvas(n.id);
-                      close();
-                    }}
-                    className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
-                  >
-                    <span className="truncate">{n.title}</span>
-                    <span className="font-mono-tabular ml-2 shrink-0 text-[11px] font-normal text-[#929AAB]">
-                      {st.replace("_", " ")}
-                    </span>
-                  </button>
-                );
-              })
-            )}
+            {actionItems.map((item) => {
+              const isActive = activeItem?.id === item.id;
+              return (
+                <button
+                  key={item.id}
+                  id={item.id}
+                  type="button"
+                  aria-current={isActive ? "true" : undefined}
+                  onMouseEnter={() => {
+                    const idx = items.findIndex((i) => i.id === item.id);
+                    if (idx >= 0) setActiveIndex(idx);
+                  }}
+                  onClick={item.onSelect}
+                  className={`btn-press flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[13px] font-medium text-ink ${
+                    isActive ? "bg-hover ring-1 ring-ink/15" : "hover:bg-hover"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    {renderActionIcon(item.id)}
+                    {item.label}
+                  </span>
+                  {item.shortcut && (
+                    <kbd className="font-mono-tabular rounded bg-subtle px-1.5 py-0.5 text-[11px] text-muted">
+                      {item.shortcut}
+                    </kbd>
+                  )}
+                </button>
+              );
+            })}
           </div>
+        )}
+
+        <div>
+          <div className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">
+            Map nodes
+          </div>
+          {nodeItems.length === 0 ? (
+            <p className="px-2.5 py-4 text-[13px] text-muted">
+              No nodes match &ldquo;{query}&rdquo;.
+            </p>
+          ) : (
+            nodeItems.map((item) => {
+              const isActive = activeItem?.id === item.id;
+              return (
+                <button
+                  key={item.id}
+                  id={item.id}
+                  type="button"
+                  aria-current={isActive ? "true" : undefined}
+                  onMouseEnter={() => {
+                    const idx = items.findIndex((i) => i.id === item.id);
+                    if (idx >= 0) setActiveIndex(idx);
+                  }}
+                  onClick={item.onSelect}
+                  className={`btn-press flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-ink ${
+                    isActive ? "bg-hover ring-1 ring-ink/15" : "hover:bg-hover"
+                  }`}
+                >
+                  <span className="truncate">{item.label}</span>
+                  <span className="font-mono-tabular ml-2 shrink-0 text-[11px] font-normal text-muted">
+                    {item.statusLabel}
+                  </span>
+                </button>
+              );
+            })
+          )}
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

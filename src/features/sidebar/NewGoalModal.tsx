@@ -1,5 +1,6 @@
 "use client";
 
+import { ModalDialog } from "@/components/ui/ModalDialog";
 import type { LayoutDirection } from "@/core/dag/types";
 import {
   TREE_STRUCTURES,
@@ -206,8 +207,6 @@ export function NewGoalModal() {
     [structureId, layoutDirection, nodeCount],
   );
 
-  if (!isOpen) return null;
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
@@ -220,218 +219,226 @@ export function NewGoalModal() {
   };
 
   return (
-    <div
-      onClick={() => setNewGoalModalOpen(false)}
-      className="animate-backdrop-fade fixed inset-0 z-50 flex items-center justify-center bg-[#393E46]/28 p-4 backdrop-blur-[3px] dark:bg-black/55"
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={() => setNewGoalModalOpen(false)}
+      titleId="new-goal-modal-title"
+      maxWidthClass="max-w-xl"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="animate-modal-enter w-full max-w-xl overflow-hidden rounded-2xl border border-[#393E46]/12 bg-white shadow-[0_24px_60px_rgba(57,62,70,0.18),0_4px_14px_rgba(57,62,70,0.08)] dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:shadow-[0_28px_70px_rgba(0,0,0,0.62)]"
-      >
-        <div className="flex items-center justify-between border-b border-[#EEEEEE] px-5 py-4 dark:border-[#393E46]">
-          <div>
-            <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[#393E46] dark:text-[#F7F7F7]">
-              New Map
-            </h2>
-            <p className="mt-0.5 text-[12px] text-[#929AAB]">
-              Pick a tree structure & node count, then edit directly on canvas.
-            </p>
+      <div className="flex items-center justify-between border-b border-hairline px-5 py-4">
+        <div>
+          <h2
+            id="new-goal-modal-title"
+            className="text-base font-semibold tracking-[-0.015em] text-ink"
+          >
+            New Map
+          </h2>
+          <p className="mt-0.5 text-xs text-muted">
+            Pick a tree structure & node count, then edit directly on canvas.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setNewGoalModalOpen(false)}
+          aria-label="Close modal"
+          className="btn-press rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <form onSubmit={handleSubmit} className="space-y-4 p-5">
+        {/* Minimalist Name Input */}
+        <div>
+          <label htmlFor="node-map-title" className="sr-only">
+            Map name
+          </label>
+          <input
+            id="node-map-title"
+            type="text"
+            autoFocus
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Name"
+            className="w-full rounded-xl border border-ink/14 bg-subtle px-3.5 py-2.5 text-sm font-medium text-ink placeholder-muted focus:border-ink/45 focus:bg-card focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/35 dark:focus:bg-subtle"
+          />
+        </div>
+
+        {/* Tree Structure Templates + Live Preview + Node Count Slider */}
+        <div className="grid gap-3.5 sm:grid-cols-[196px_1fr]">
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-muted">Tree template</span>
+            <div className="space-y-1">
+              {TREE_STRUCTURES.map((tpl) => {
+                const active = structureId === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => handleSelectStructure(tpl.id)}
+                    className={`btn-press flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left transition-colors ${
+                      active
+                        ? "border-contrast bg-contrast text-on-contrast shadow-xs"
+                        : "border-ink/10 bg-subtle text-ink hover:bg-hover"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold">{tpl.name}</div>
+                      <div
+                        className={`truncate text-[11px] ${
+                          active ? "text-on-contrast/75" : "text-muted"
+                        }`}
+                      >
+                        {tpl.description}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
+
+          {/* Live Visual Preview + Node Count Slider */}
+          <div className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-muted">Map preview</span>
+              <span className="font-mono-tabular text-[11px] text-muted">
+                {preview.nodes.length} {preview.nodes.length === 1 ? "node" : "nodes"}
+              </span>
+            </div>
+
+            <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-xl border border-ink/12 bg-subtle">
+              {/* Subtle Architectural Grid */}
+              <svg
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 h-full w-full"
+              >
+                <defs>
+                  <pattern id="preview-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+                    <path
+                      d="M 20 0 L 0 0 0 20"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="0.7"
+                      className="text-muted/20"
+                    />
+                  </pattern>
+                </defs>
+                <rect width="100%" height="100%" fill="url(#preview-grid)" />
+              </svg>
+
+              {/* Live Graph Preview */}
+              <svg
+                viewBox="0 0 320 190"
+                className="relative z-10 h-[184px] w-full"
+                aria-label="Node map structure preview"
+              >
+                <title>Node map structure preview</title>
+                {preview.edges.map((edge) => {
+                  const dx = edge.to.x - edge.from.x;
+                  const dy = edge.to.y - edge.from.y;
+                  const dist = Math.hypot(dx, dy) || 1;
+                  const rFrom = edge.from.isRoot ? preview.nodeRadius + 3 : preview.nodeRadius;
+                  const rTo = edge.to.isRoot ? preview.nodeRadius + 3 : preview.nodeRadius;
+                  const x1 = edge.from.x + (dx / dist) * rFrom;
+                  const y1 = edge.from.y + (dy / dist) * rFrom;
+                  const x2 = edge.to.x - (dx / dist) * rTo;
+                  const y2 = edge.to.y - (dy / dist) * rTo;
+                  return (
+                    <line
+                      key={`${edge.from.id}-${edge.to.id}`}
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      className="text-muted transition-all duration-200"
+                    />
+                  );
+                })}
+
+                {preview.nodes.map((node) => (
+                  <g
+                    key={node.id}
+                    style={{
+                      transform: `translate(${node.x}px, ${node.y}px)`,
+                      transition: "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+                    }}
+                  >
+                    <circle
+                      r={node.isRoot ? preview.nodeRadius + 3 : preview.nodeRadius}
+                      className={
+                        node.isRoot ? "fill-contrast stroke-contrast" : "fill-card stroke-ink/70"
+                      }
+                      strokeWidth="1.6"
+                    />
+                    {node.isRoot && <circle r={3} className="fill-canvas" />}
+                  </g>
+                ))}
+              </svg>
+
+              {title.trim() && (
+                <span className="pointer-events-none absolute bottom-2 left-2.5 max-w-[85%] truncate rounded-md border border-ink/10 bg-card/85 px-2 py-0.5 text-[11px] font-medium text-ink backdrop-blur-xs dark:bg-panel/85">
+                  {title.trim()}
+                </span>
+              )}
+            </div>
+
+            {/* Node Count Slider (1–24) + Custom Free-Entry Number Input */}
+            <div className="flex items-center gap-3 rounded-xl border border-ink/10 bg-subtle px-3 py-2">
+              <label
+                htmlFor="node-count-slider"
+                className="shrink-0 text-xs font-medium text-muted"
+              >
+                Nodes
+              </label>
+              <input
+                id="node-count-slider"
+                type="range"
+                min={1}
+                max={SLIDER_MAX}
+                value={Math.min(SLIDER_MAX, nodeCount)}
+                onChange={(e) => setNodeCount(Math.max(1, Number(e.target.value)))}
+                aria-label="Node count slider"
+                className="w-full accent-contrast"
+              />
+              <input
+                type="number"
+                min={1}
+                value={nodeCount}
+                onChange={(e) => {
+                  const parsed = Number.parseInt(e.target.value, 10);
+                  if (!Number.isNaN(parsed)) {
+                    setNodeCount(Math.max(1, parsed));
+                  }
+                }}
+                aria-label="Node count"
+                className="font-mono-tabular w-14 shrink-0 rounded-lg border border-ink/14 bg-card px-2 py-1 text-center text-xs font-medium text-ink focus:border-ink/45 focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/35 dark:bg-panel dark:focus:bg-panel"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Submit */}
+        <div className="flex items-center justify-end gap-2 border-t border-hairline pt-4">
           <button
             type="button"
             onClick={() => setNewGoalModalOpen(false)}
-            className="rounded-lg p-1.5 text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
+            className="btn-press rounded-xl px-3.5 py-2 text-xs font-medium text-muted hover:bg-hover hover:text-ink"
           >
-            <X className="h-4 w-4" />
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="btn-press inline-flex items-center gap-1.5 rounded-xl bg-contrast px-4 py-2 text-xs font-medium text-on-contrast shadow-xs hover:bg-contrast-hover disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Create & edit
           </button>
         </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4 p-5">
-          {/* Minimalist Name Input (no label, dark-mode safe focus background) */}
-          <div>
-            <input
-              id="node-map-title"
-              type="text"
-              autoFocus
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Name"
-              className="w-full rounded-xl border border-[#393E46]/14 bg-[#F7F7F7] px-3.5 py-2.5 text-[14px] font-medium text-[#393E46] placeholder-[#929AAB] focus:border-[#393E46]/45 focus:bg-white focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#22252A] dark:text-[#F7F7F7] dark:focus:border-[#F7F7F7]/35 dark:focus:bg-[#22252A]"
-            />
-          </div>
-
-          {/* Tree Structure Templates + Live Preview + Node Count Slider */}
-          <div className="grid gap-3.5 sm:grid-cols-[196px_1fr]">
-            <div className="space-y-1.5">
-              <span className="block text-[11.5px] font-medium text-[#929AAB]">Tree template</span>
-              <div className="space-y-1">
-                {TREE_STRUCTURES.map((tpl) => {
-                  const active = structureId === tpl.id;
-                  return (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() => handleSelectStructure(tpl.id)}
-                      className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left transition-colors ${
-                        active
-                          ? "border-[#393E46] bg-[#393E46] text-[#F7F7F7] shadow-xs dark:border-[#EEEEEE] dark:bg-[#EEEEEE] dark:text-[#22252A]"
-                          : "border-[#393E46]/10 bg-[#F7F7F7] text-[#393E46] hover:bg-[#EEEEEE] dark:border-[#F7F7F7]/10 dark:bg-[#22252A] dark:text-[#F7F7F7] dark:hover:bg-[#323740]"
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-[12px] font-semibold">{tpl.name}</div>
-                        <div
-                          className={`truncate text-[10.5px] ${
-                            active ? "text-[#F7F7F7]/75 dark:text-[#22252A]/75" : "text-[#929AAB]"
-                          }`}
-                        >
-                          {tpl.description}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Live Visual Preview + Node Count Slider */}
-            <div className="flex flex-col gap-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11.5px] font-medium text-[#929AAB]">Map preview</span>
-                <span className="font-mono-tabular text-[11px] text-[#929AAB]">
-                  {preview.nodes.length} {preview.nodes.length === 1 ? "node" : "nodes"}
-                </span>
-              </div>
-
-              <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-xl border border-[#393E46]/12 bg-[#F7F7F7] dark:border-[#F7F7F7]/12 dark:bg-[#22252A]">
-                {/* Subtle Architectural Grid */}
-                <svg
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 h-full w-full"
-                >
-                  <defs>
-                    <pattern id="preview-grid" width="20" height="20" patternUnits="userSpaceOnUse">
-                      <path
-                        d="M 20 0 L 0 0 0 20"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="0.7"
-                        className="text-[#929AAB]/20 dark:text-[#929AAB]/12"
-                      />
-                    </pattern>
-                  </defs>
-                  <rect width="100%" height="100%" fill="url(#preview-grid)" />
-                </svg>
-
-                {/* Live Graph Preview */}
-                <svg
-                  viewBox="0 0 320 190"
-                  className="relative z-10 h-[184px] w-full"
-                  aria-label="Node map structure preview"
-                >
-                  {preview.edges.map((edge) => {
-                    const dx = edge.to.x - edge.from.x;
-                    const dy = edge.to.y - edge.from.y;
-                    const dist = Math.hypot(dx, dy) || 1;
-                    const rFrom = edge.from.isRoot ? preview.nodeRadius + 3 : preview.nodeRadius;
-                    const rTo = edge.to.isRoot ? preview.nodeRadius + 3 : preview.nodeRadius;
-                    const x1 = edge.from.x + (dx / dist) * rFrom;
-                    const y1 = edge.from.y + (dy / dist) * rFrom;
-                    const x2 = edge.to.x - (dx / dist) * rTo;
-                    const y2 = edge.to.y - (dy / dist) * rTo;
-                    return (
-                      <line
-                        key={`${edge.from.id}-${edge.to.id}`}
-                        x1={x1}
-                        y1={y1}
-                        x2={x2}
-                        y2={y2}
-                        stroke="currentColor"
-                        strokeWidth="1.6"
-                        strokeLinecap="round"
-                        className="text-[#929AAB] transition-all duration-200"
-                      />
-                    );
-                  })}
-
-                  {preview.nodes.map((node) => (
-                    <g
-                      key={node.id}
-                      style={{
-                        transform: `translate(${node.x}px, ${node.y}px)`,
-                        transition: "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
-                      }}
-                    >
-                      <circle
-                        r={node.isRoot ? preview.nodeRadius + 3 : preview.nodeRadius}
-                        className={
-                          node.isRoot
-                            ? "fill-[#393E46] stroke-[#393E46] dark:fill-[#EEEEEE] dark:stroke-[#EEEEEE]"
-                            : "fill-white stroke-[#393E46]/70 dark:fill-[#323740] dark:stroke-[#EEEEEE]/65"
-                        }
-                        strokeWidth="1.6"
-                      />
-                      {node.isRoot && (
-                        <circle r={3} className="fill-[#F7F7F7] dark:fill-[#22252A]" />
-                      )}
-                    </g>
-                  ))}
-                </svg>
-
-                {title.trim() && (
-                  <span className="pointer-events-none absolute bottom-2 left-2.5 max-w-[85%] truncate rounded-md border border-[#393E46]/10 bg-white/85 px-2 py-0.5 text-[10.5px] font-medium text-[#393E46] backdrop-blur-xs dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]/85 dark:text-[#F7F7F7]">
-                    {title.trim()}
-                  </span>
-                )}
-              </div>
-
-              {/* Node Count Slider (1–24) + Custom Free-Entry Number Input */}
-              <div className="flex items-center gap-3 rounded-xl border border-[#393E46]/10 bg-[#F7F7F7] px-3 py-2 dark:border-[#F7F7F7]/10 dark:bg-[#22252A]">
-                <span className="shrink-0 text-[11.5px] font-medium text-[#929AAB]">Nodes</span>
-                <input
-                  type="range"
-                  min={1}
-                  max={SLIDER_MAX}
-                  value={Math.min(SLIDER_MAX, nodeCount)}
-                  onChange={(e) => setNodeCount(Math.max(1, Number(e.target.value)))}
-                  className="w-full accent-[#393E46] dark:accent-[#EEEEEE]"
-                />
-                <input
-                  type="number"
-                  min={1}
-                  value={nodeCount}
-                  onChange={(e) => {
-                    const parsed = Number.parseInt(e.target.value, 10);
-                    if (!Number.isNaN(parsed)) {
-                      setNodeCount(Math.max(1, parsed));
-                    }
-                  }}
-                  aria-label="Node count"
-                  className="font-mono-tabular w-14 shrink-0 rounded-lg border border-[#393E46]/14 bg-white px-2 py-1 text-center text-[12px] font-medium text-[#393E46] focus:border-[#393E46]/45 focus:outline-none dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36] dark:text-[#F7F7F7] dark:focus:bg-[#2B2F36]"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Submit */}
-          <div className="flex items-center justify-end gap-2 border-t border-[#EEEEEE] pt-4 dark:border-[#393E46]">
-            <button
-              type="button"
-              onClick={() => setNewGoalModalOpen(false)}
-              className="rounded-xl px-3.5 py-2 text-[12.5px] font-medium text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#393E46] px-4 py-2 text-[12.5px] font-medium text-[#F7F7F7] shadow-[0_2px_8px_rgba(57,62,70,0.18)] hover:bg-[#2B2F36] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-[#EEEEEE] dark:text-[#22252A] dark:hover:bg-white"
-            >
-              Create & edit
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+      </form>
+    </ModalDialog>
   );
 }

@@ -1,39 +1,31 @@
 "use client";
 
 import type { ComputedState, LayoutDirection, NodeEvaluation, TrailNode } from "@/core/dag/types";
+import { isSafeHttpUrl } from "@/core/portable/schema";
 import { useBoardStore } from "@/store/board-store";
 import { useUiStore } from "@/store/ui-store";
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
 import {
-  ArrowRight,
   CalendarCheck2,
   Check,
   Compass,
   Crown,
   Diamond,
+  ExternalLink,
   Layers,
   Lock,
   PauseCircle,
   Plus,
-  Sparkles,
 } from "lucide-react";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { getDefaultNodeDiameter } from "../node-geometry";
 import { getNodeIconComponent } from "./node-icons";
-
-export interface UpcomingTrailPreview {
-  id: string;
-  title: string;
-  state: ComputedState;
-}
 
 export interface SkillFlowNodeData extends Record<string, unknown> {
   trailNode: TrailNode;
   evaluation: NodeEvaluation;
   layoutDirection: LayoutDirection;
-  upcomingTrails: UpcomingTrailPreview[];
-  totalDownstreamCount: number;
-  isHovered: boolean;
-  isUpcomingTarget: boolean;
+  parentIds: string[];
   isRecentlyUnlocked: boolean;
   isCycleHighlighted: boolean;
 }
@@ -54,35 +46,33 @@ const CIRCLE_THEMES: Record<
 > = {
   locked: {
     shell:
-      "bg-[#EEEEEE] border-dashed border-[#929AAB]/75 text-[#929AAB] shadow-[0_2px_8px_rgba(57,62,70,0.06)] dark:bg-[#2B2F36] dark:border-[#929AAB]/45 dark:shadow-[0_3px_10px_rgba(0,0,0,0.3)]",
+      "bg-panel border-dashed border-muted/65 text-muted shadow-[0_2px_8px_rgba(0,0,0,0.08)] dark:border-muted/45 dark:shadow-[0_3px_10px_rgba(0,0,0,0.3)]",
     activeElevation:
-      "shadow-[0_10px_24px_rgba(57,62,70,0.12),0_2px_6px_rgba(57,62,70,0.06)] border-[#929AAB] dark:shadow-[0_12px_28px_rgba(0,0,0,0.45)]",
-    ringStroke: "#929AAB",
-    labelText: "text-[#929AAB]",
-    badgeClass:
-      "bg-[#EEEEEE] text-[#929AAB] border-[#929AAB]/30 dark:bg-[#22252A] dark:border-[#929AAB]/25",
+      "shadow-[0_10px_24px_rgba(0,0,0,0.14)] border-muted dark:shadow-[0_12px_28px_rgba(0,0,0,0.45)]",
+    ringStroke: "var(--ink-muted)",
+    labelText: "text-muted",
+    badgeClass: "bg-panel text-muted border-muted/30 dark:bg-subtle dark:border-muted/25",
     stateText: "Locked",
-    dotClass: "bg-[#929AAB]",
+    dotClass: "bg-muted",
   },
   available: {
     shell:
-      "bg-white border-solid border-[#393E46]/70 text-[#393E46] shadow-[0_4px_14px_rgba(57,62,70,0.10),0_1px_3px_rgba(57,62,70,0.06)] dark:bg-[#323740] dark:border-[#EEEEEE]/60 dark:text-[#F7F7F7] dark:shadow-[0_6px_18px_rgba(0,0,0,0.38),0_1px_4px_rgba(0,0,0,0.28)]",
+      "bg-card border-solid border-ink/70 text-ink shadow-[0_4px_14px_rgba(0,0,0,0.10)] dark:border-contrast/60 dark:shadow-[0_6px_18px_rgba(0,0,0,0.38)]",
     activeElevation:
-      "shadow-[0_12px_28px_rgba(57,62,70,0.18),0_3px_8px_rgba(57,62,70,0.08)] border-[#393E46] dark:border-[#F7F7F7] dark:shadow-[0_14px_32px_rgba(0,0,0,0.52)]",
-    ringStroke: "#929AAB",
-    labelText: "text-[#393E46] dark:text-[#F7F7F7]",
-    badgeClass:
-      "bg-[#F7F7F7] text-[#393E46] border-[#393E46]/20 dark:bg-[#393E46] dark:text-[#F7F7F7] dark:border-[#F7F7F7]/18",
+      "shadow-[0_12px_28px_rgba(0,0,0,0.18)] border-ink dark:shadow-[0_14px_32px_rgba(0,0,0,0.52)]",
+    ringStroke: "var(--ink-muted)",
+    labelText: "text-ink",
+    badgeClass: "bg-subtle text-ink border-ink/20 dark:bg-hover dark:border-ink/18",
     stateText: "Ready",
-    dotClass: "bg-[#393E46] dark:bg-[#F7F7F7]",
+    dotClass: "bg-ink",
   },
   in_progress: {
     shell:
-      "bg-white border-solid border-[#393E46] text-[#393E46] shadow-[0_5px_16px_rgba(57,62,70,0.12),0_1px_3px_rgba(57,62,70,0.07)] dark:bg-[#323740] dark:border-[#F7F7F7] dark:text-[#F7F7F7] dark:shadow-[0_6px_20px_rgba(0,0,0,0.42)]",
+      "bg-card border-solid border-ink text-ink shadow-[0_5px_16px_rgba(0,0,0,0.12)] dark:shadow-[0_6px_20px_rgba(0,0,0,0.42)]",
     activeElevation:
-      "shadow-[0_14px_30px_rgba(57,62,70,0.18),0_3px_8px_rgba(57,62,70,0.08)] border-[#393E46] dark:border-[#F7F7F7] dark:shadow-[0_16px_34px_rgba(0,0,0,0.55)]",
+      "shadow-[0_14px_30px_rgba(0,0,0,0.18)] border-ink dark:shadow-[0_16px_34px_rgba(0,0,0,0.55)]",
     ringStroke: "#D97706",
-    labelText: "text-[#393E46] dark:text-[#F7F7F7]",
+    labelText: "text-ink",
     badgeClass:
       "bg-[#FEF3C7]/70 text-[#92400E] border-[#D97706]/30 dark:bg-[#D97706]/20 dark:text-[#FCD34D] dark:border-[#D97706]/40",
     stateText: "In progress",
@@ -90,58 +80,55 @@ const CIRCLE_THEMES: Record<
   },
   completed: {
     shell:
-      "bg-[#393E46] border-solid border-[#393E46] text-[#F7F7F7] shadow-[0_5px_16px_rgba(57,62,70,0.20),0_2px_4px_rgba(57,62,70,0.10)] dark:bg-[#EEEEEE] dark:border-[#EEEEEE] dark:text-[#22252A] dark:shadow-[0_6px_20px_rgba(0,0,0,0.42)]",
+      "bg-contrast border-solid border-contrast text-on-contrast shadow-[0_5px_16px_rgba(0,0,0,0.20)] dark:shadow-[0_6px_20px_rgba(0,0,0,0.42)]",
     activeElevation:
-      "shadow-[0_14px_30px_rgba(57,62,70,0.28),0_3px_8px_rgba(57,62,70,0.14)] border-[#2B2F36] dark:border-white dark:shadow-[0_16px_34px_rgba(0,0,0,0.56)]",
-    ringStroke: "#929AAB",
-    labelText: "text-[#393E46] dark:text-[#F7F7F7]",
-    badgeClass:
-      "bg-[#393E46] text-[#F7F7F7] border-[#393E46] dark:bg-[#EEEEEE] dark:text-[#22252A] dark:border-[#EEEEEE]",
+      "shadow-[0_14px_30px_rgba(0,0,0,0.28)] border-contrast-hover dark:shadow-[0_16px_34px_rgba(0,0,0,0.56)]",
+    ringStroke: "var(--ink-muted)",
+    labelText: "text-ink",
+    badgeClass: "bg-contrast text-on-contrast border-contrast",
     stateText: "Completed",
-    dotClass: "bg-[#393E46] dark:bg-[#EEEEEE]",
+    dotClass: "bg-contrast",
   },
   mastered: {
     shell:
-      "bg-[#393E46] border-solid border-[#393E46] text-[#F7F7F7] ring-2 ring-[#929AAB]/60 ring-offset-2 ring-offset-[#F7F7F7] shadow-[0_6px_18px_rgba(57,62,70,0.24),0_2px_5px_rgba(57,62,70,0.12)] dark:bg-[#EEEEEE] dark:border-[#EEEEEE] dark:text-[#22252A] dark:ring-offset-[#22252A] dark:shadow-[0_8px_22px_rgba(0,0,0,0.45)]",
+      "bg-contrast border-solid border-contrast text-on-contrast ring-2 ring-muted/60 ring-offset-2 ring-offset-canvas shadow-[0_6px_18px_rgba(0,0,0,0.24)] dark:shadow-[0_8px_22px_rgba(0,0,0,0.45)]",
     activeElevation:
-      "shadow-[0_14px_32px_rgba(57,62,70,0.30),0_3px_8px_rgba(57,62,70,0.15)] ring-[#393E46]/45 dark:ring-[#F7F7F7]/50 dark:shadow-[0_16px_36px_rgba(0,0,0,0.58)]",
-    ringStroke: "#929AAB",
-    labelText: "text-[#393E46] dark:text-[#F7F7F7]",
-    badgeClass:
-      "bg-[#393E46] text-[#F7F7F7] border-[#393E46] dark:bg-[#EEEEEE] dark:text-[#22252A] dark:border-[#EEEEEE]",
+      "shadow-[0_14px_32px_rgba(0,0,0,0.30)] ring-ink/45 dark:shadow-[0_16px_36px_rgba(0,0,0,0.58)]",
+    ringStroke: "var(--ink-muted)",
+    labelText: "text-ink",
+    badgeClass: "bg-contrast text-on-contrast border-contrast",
     stateText: "Mastered",
-    dotClass: "bg-[#393E46] dark:bg-[#EEEEEE]",
+    dotClass: "bg-contrast",
   },
 };
-
-function getCircleSizePx(type: TrailNode["type"]): number {
-  if (type === "root") return 62;
-  if (type === "domain") return 54;
-  if (type === "milestone") return 54;
-  return 46;
-}
 
 function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
   const {
     trailNode,
     evaluation,
     layoutDirection,
-    upcomingTrails,
-    totalDownstreamCount,
-    isHovered,
-    isUpcomingTarget,
+    parentIds,
     isRecentlyUnlocked,
     isCycleHighlighted,
   } = data;
 
   const updateNodeFields = useBoardStore((s) => s.updateNodeFields);
   const isEditMode = useUiStore((s) => s.isEditMode);
+  const isHovered = useUiStore((s) => s.hoveredNodeId === trailNode.id);
+  const isUpcomingTarget = useUiStore((s) => {
+    const focusId = s.hoveredNodeId ?? s.selectedNodeId;
+    return Boolean(focusId && parentIds.includes(focusId));
+  });
   const setHoveredNode = useUiStore((s) => s.setHoveredNode);
   const startPlusDrag = useUiStore((s) => s.startPlusDrag);
   const hoverAngleRef = useRef<number>(Math.PI / 2);
   const plusBtnRef = useRef<HTMLButtonElement>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
   const [isCursorNear, setIsCursorNear] = useState(false);
   const [isPopupHovered, setIsPopupHovered] = useState(false);
+  const [liveImageSize, setLiveImageSize] = useState<number | null>(null);
+
+  useEffect(() => () => resizeCleanupRef.current?.(), []);
 
   const theme = CIRCLE_THEMES[evaluation.computedState];
   const isHorizontal = layoutDirection === "LR";
@@ -151,7 +138,7 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
   const isLocked = evaluation.computedState === "locked";
   const isDone =
     evaluation.computedState === "completed" || evaluation.computedState === "mastered";
-  const showHoverHud = isHovered || isPopupHovered;
+  const showHoverHud = !isEditMode && (isHovered || isPopupHovered);
   const isActiveFocus = selected || showHoverHud;
   const completedDateLabel = useMemo(() => {
     if (!isDone || !trailNode.completedAt) return null;
@@ -163,8 +150,8 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
   const isImageNode = Boolean(trailNode.imageUrl && trailNode.showImageAsNode);
   const CustomIcon = getNodeIconComponent(trailNode.iconName);
   const baseDiameter = isImageNode
-    ? Math.max(48, Math.min(220, trailNode.imageSize ?? 76))
-    : Math.max(36, Math.min(140, trailNode.nodeSize ?? getCircleSizePx(trailNode.type)));
+    ? Math.max(48, Math.min(220, liveImageSize ?? trailNode.imageSize ?? 76))
+    : Math.max(36, Math.min(140, trailNode.nodeSize ?? getDefaultNodeDiameter(trailNode.type)));
   const ringRadius = baseDiameter / 2 + 4;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringDashOffset =
@@ -229,18 +216,36 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
     const startX = e.clientX;
     const startY = e.clientY;
     const startSize = baseDiameter;
+    let latestSize = startSize;
 
     const onMove = (ev: PointerEvent) => {
       const delta = Math.max(ev.clientX - startX, ev.clientY - startY);
-      const nextSize = Math.round(Math.max(48, Math.min(220, startSize + delta * 1.4)));
-      updateNodeFields(trailNode.id, { imageSize: nextSize });
+      latestSize = Math.round(Math.max(48, Math.min(220, startSize + delta * 1.4)));
+      setLiveImageSize(latestSize);
     };
-    const onUp = () => {
+
+    const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", cleanup);
+      if (resizeCleanupRef.current === cleanup) {
+        resizeCleanupRef.current = null;
+      }
+      setLiveImageSize(null);
     };
+
+    const onUp = () => {
+      cleanup();
+      if (latestSize !== startSize) {
+        updateNodeFields(trailNode.id, { imageSize: latestSize });
+      }
+    };
+
+    resizeCleanupRef.current?.();
+    resizeCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp, { once: true });
+    window.addEventListener("pointercancel", cleanup, { once: true });
   };
 
   const initialPlusOffset = computePlusOffset(hoverAngleRef.current);
@@ -259,12 +264,12 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
         }`}
       >
         <span
-          className={`inline-block rounded-lg border px-2.5 py-0.5 text-[12px] leading-tight transition-colors duration-150 ${
+          className={`inline-block rounded-lg border px-2.5 py-0.5 text-xs leading-tight transition-colors duration-150 ${
             isActiveFocus
-              ? "border-[#393E46]/25 bg-white/96 font-semibold text-[#393E46] shadow-[0_4px_14px_rgba(57,62,70,0.12)] dark:border-[#F7F7F7]/20 dark:bg-[#2B2F36]/96 dark:text-[#F7F7F7] dark:shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
+              ? "border-ink/25 bg-card/96 font-semibold text-ink shadow-md dark:bg-panel/96"
               : isUpcomingTarget
-                ? "border-[#393E46]/18 bg-white/95 font-medium text-[#393E46] shadow-[0_2px_8px_rgba(57,62,70,0.08)] dark:border-[#F7F7F7]/15 dark:bg-[#2B2F36]/95 dark:text-[#F7F7F7]"
-                : `border-[#393E46]/10 bg-[#F7F7F7]/95 font-medium shadow-[0_1px_4px_rgba(57,62,70,0.05)] dark:border-[#F7F7F7]/10 dark:bg-[#22252A]/95 ${theme.labelText}`
+                ? "border-ink/18 bg-card/95 font-medium text-ink shadow-xs dark:bg-panel/95"
+                : `border-ink/10 bg-canvas/95 font-medium shadow-xs ${theme.labelText}`
           }`}
         >
           {trailNode.title}
@@ -276,13 +281,16 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
         type="target"
         position={targetPosition}
         id="in"
-        className={
-          isEditMode
-            ? isActiveFocus
-              ? "!opacity-100"
-              : "!opacity-60 group-hover:!opacity-100"
-            : "!opacity-0"
-        }
+        className="!pointer-events-none !opacity-0"
+      />
+
+      {/* Tight hover padding around node so moving cursor slightly around node or into popover keeps HUD open */}
+      <div
+        aria-hidden="true"
+        style={{ width: baseDiameter + 22, height: baseDiameter + 22 }}
+        className={`pointer-events-auto absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 ${
+          isImageNode ? "rounded-2xl" : "rounded-full"
+        }`}
       />
 
       {/* Minimalist Node Core (Circle or Resizable Image) with Architectural Shadow */}
@@ -291,11 +299,9 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
         className={`relative flex shrink-0 items-center justify-center border-[1.75px] transition-[transform,box-shadow,border-color,background-color] duration-200 ease-out ${
           isImageNode ? "overflow-hidden rounded-2xl" : "rounded-full"
         } ${theme.shell} ${scaleClass} ${isActiveFocus ? theme.activeElevation : ""} ${
-          isEditMode && !isActiveFocus
-            ? "ring-2 ring-[#393E46]/22 dark:ring-[#F7F7F7]/24"
-            : ""
+          isEditMode && !isActiveFocus ? "ring-2 ring-ink/22" : ""
         } ${
-          isUpcomingTarget && !isActiveFocus ? "!border-[#393E46] ring-2 ring-[#929AAB]/40" : ""
+          isUpcomingTarget && !isActiveFocus ? "!border-ink ring-2 ring-muted/40" : ""
         } ${isRecentlyUnlocked ? "animate-node-unlock" : ""} ${
           isCycleHighlighted ? "!border-red-500 ring-4 ring-red-500/25" : ""
         }`}
@@ -310,7 +316,7 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
               className={`h-full w-full object-cover ${isLocked ? "opacity-45 grayscale" : ""}`}
             />
             {isDone && (
-              <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#393E46] text-[#F7F7F7] shadow-sm dark:bg-[#EEEEEE] dark:text-[#22252A]">
+              <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-contrast text-on-contrast shadow-sm">
                 <Check className="h-3 w-3 stroke-[2.8]" />
               </span>
             )}
@@ -319,7 +325,7 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
                 type="button"
                 onPointerDown={handleResizePointerDown}
                 title="Drag to resize image"
-                className="nodrag nopan absolute bottom-1 right-1 h-3.5 w-3.5 cursor-nwse-resize rounded-sm border border-[#393E46]/30 bg-white/90 shadow-xs hover:bg-[#393E46] dark:border-[#F7F7F7]/30 dark:bg-[#2B2F36]/90 dark:hover:bg-[#EEEEEE]"
+                className="nodrag nopan absolute bottom-1 right-1 h-3.5 w-3.5 cursor-nwse-resize rounded-sm border border-ink/30 bg-card/90 shadow-xs hover:bg-contrast dark:bg-panel/90"
               />
             )}
           </>
@@ -369,7 +375,7 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
                   }`}
                 />
                 {isDone && (
-                  <span className="absolute -right-0.5 -top-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#393E46] text-[#F7F7F7] shadow-sm dark:bg-[#EEEEEE] dark:text-[#22252A]">
+                  <span className="absolute -right-0.5 -top-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-contrast text-on-contrast shadow-sm">
                     <Check className="h-2.5 w-2.5 stroke-[3]" />
                   </span>
                 )}
@@ -396,9 +402,7 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
             ) : (
               <span
                 className={`h-2 w-2 rounded-full ${
-                  evaluation.computedState === "in_progress"
-                    ? "bg-[#D97706]"
-                    : "bg-[#393E46] dark:bg-[#F7F7F7]"
+                  evaluation.computedState === "in_progress" ? "bg-[#D97706]" : "bg-ink"
                 }`}
               />
             )}
@@ -411,13 +415,7 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
         type="source"
         position={sourcePosition}
         id="out"
-        className={
-          isEditMode
-            ? isActiveFocus
-              ? "!opacity-100"
-              : "!opacity-60 group-hover:!opacity-100"
-            : "!opacity-0"
-        }
+        className="!pointer-events-none !opacity-0"
       />
 
       {isEditMode && isCursorNear && (
@@ -440,13 +438,13 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
             top: "50%",
             transform: `translate(calc(-50% + ${initialPlusOffset.ox.toFixed(1)}px), calc(-50% + ${initialPlusOffset.oy.toFixed(1)}px))`,
           }}
-          className="nodrag nopan absolute z-20 flex h-5.5 w-5.5 items-center justify-center rounded-full border border-[#393E46]/25 bg-white text-[#393E46] shadow-[0_3px_10px_rgba(57,62,70,0.18)] transition-[background-color,color,border-color] duration-150 hover:border-[#393E46] hover:bg-[#393E46] hover:text-[#F7F7F7] dark:border-[#F7F7F7]/25 dark:bg-[#2B2F36] dark:text-[#F7F7F7] dark:hover:border-[#EEEEEE] dark:hover:bg-[#EEEEEE] dark:hover:text-[#22252A]"
+          className="nodrag nopan absolute z-20 flex h-5.5 w-5.5 items-center justify-center rounded-full border border-ink/25 bg-card text-ink shadow-sm transition-[background-color,color,border-color] duration-150 hover:border-contrast hover:bg-contrast hover:text-on-contrast dark:bg-panel"
         >
           <Plus className="h-3 w-3" />
         </button>
       )}
 
-      {/* Minimalist Hoverable HUD Popover: Node Details + Completion Date + Full Reference Image + Upcoming Trails */}
+      {/* Minimalist Hoverable HUD Popover: Node Details + Completion Date + Full Reference Image */}
       {showHoverHud && (
         <div
           onMouseEnter={() => {
@@ -457,11 +455,12 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
             setIsPopupHovered(false);
             setHoveredNode(null);
           }}
-          className="nodrag nopan pointer-events-auto absolute left-1/2 top-full z-50 pt-3 -translate-x-1/2"
+          style={{ top: `calc(50% + ${baseDiameter / 2}px)` }}
+          className="nodrag nopan pointer-events-auto absolute left-1/2 z-50 -translate-x-1/2 pt-2.5"
         >
-          <div className="animate-hud-pop relative left-1/2 w-[276px] rounded-2xl border border-[#393E46]/12 bg-white/96 p-3.5 text-left shadow-[0_16px_40px_rgba(57,62,70,0.14),0_2px_8px_rgba(57,62,70,0.06)] backdrop-blur-md dark:border-[#F7F7F7]/12 dark:bg-[#2B2F36]/96 dark:shadow-[0_18px_46px_rgba(0,0,0,0.55)]">
+          <div className="animate-hud-pop w-[276px] rounded-2xl border border-ink/12 bg-card/96 p-3.5 text-left shadow-[0_16px_40px_rgba(0,0,0,0.16)] backdrop-blur-md dark:bg-panel/96 dark:shadow-[0_18px_46px_rgba(0,0,0,0.55)]">
             {trailNode.imageUrl && !trailNode.showImageAsNode && (
-              <div className="mb-2.5 w-full overflow-hidden rounded-xl border border-[#393E46]/10 bg-[#F7F7F7] dark:border-[#F7F7F7]/10 dark:bg-[#22252A]">
+              <div className="mb-2.5 w-full overflow-hidden rounded-xl border border-ink/10 bg-subtle">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={trailNode.imageUrl}
@@ -474,30 +473,36 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
             {/* Top State & Gate Row */}
             <div className="flex items-center justify-between gap-2">
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${theme.badgeClass}`}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${theme.badgeClass}`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${theme.dotClass}`} />
                 {theme.stateText}
               </span>
 
               {evaluation.progressLabel ? (
-                <span className="font-mono-tabular text-[11px] font-medium text-[#393E46] dark:text-[#F7F7F7]">
+                <span className="font-mono-tabular text-[11px] font-medium text-ink">
                   {evaluation.progressLabel}
                 </span>
               ) : gateLabel ? (
-                <span className="font-mono-tabular text-[10.5px] text-[#929AAB]">{gateLabel}</span>
-              ) : (
-                <span className="text-[10.5px] capitalize text-[#929AAB]">{trailNode.type}</span>
-              )}
+                <span className="font-mono-tabular text-[11px] text-muted">{gateLabel}</span>
+              ) : trailNode.customLabel?.trim() ? (
+                <span className="truncate text-[11px] font-medium text-muted">
+                  {trailNode.customLabel.trim()}
+                </span>
+              ) : null}
             </div>
 
-            <h4 className="mt-2 text-[13.5px] font-semibold leading-snug text-[#393E46] dark:text-[#F7F7F7]">
-              {trailNode.title}
-            </h4>
+            <h4 className="mt-2 text-sm font-semibold leading-snug text-ink">{trailNode.title}</h4>
+
+            {(evaluation.progressLabel || gateLabel) && trailNode.customLabel?.trim() && (
+              <div className="mt-1 text-[11px] font-medium text-muted">
+                {trailNode.customLabel.trim()}
+              </div>
+            )}
 
             {completedDateLabel && (
-              <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-[#EEEEEE] px-2 py-0.5 text-[11px] font-medium text-[#393E46] dark:bg-[#22252A] dark:text-[#EEEEEE]">
-                <CalendarCheck2 className="h-3 w-3 text-[#929AAB]" />
+              <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-panel px-2 py-0.5 text-[11px] font-medium text-ink dark:bg-subtle">
+                <CalendarCheck2 className="h-3 w-3 text-muted" />
                 <span>
                   {evaluation.computedState === "mastered" ? "Mastered" : "Completed"}{" "}
                   {completedDateLabel}
@@ -505,15 +510,36 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
               </div>
             )}
 
-            {trailNode.summary ? (
-              <p className="mt-1 text-[12px] leading-relaxed text-[#646B77] dark:text-[#C5CBD6]">
+            {trailNode.summary && (
+              <p className="mt-1 whitespace-pre-line break-words text-xs leading-relaxed text-body">
                 {trailNode.summary}
               </p>
-            ) : trailNode.notesMd ? (
-              <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-[#646B77] dark:text-[#C5CBD6]">
+            )}
+            {trailNode.notesMd && (
+              <p className="mt-1.5 max-h-36 overflow-y-auto whitespace-pre-line break-words text-xs leading-relaxed text-body">
                 {trailNode.notesMd}
               </p>
-            ) : null}
+            )}
+
+            {trailNode.resources.filter((r) => isSafeHttpUrl(r.url)).length > 0 && (
+              <div className="mt-2.5 space-y-1 border-t border-hairline pt-2">
+                {trailNode.resources
+                  .filter((r) => isSafeHttpUrl(r.url))
+                  .map((res) => (
+                    <a
+                      key={res.id}
+                      href={res.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex items-center gap-1.5 truncate rounded-md px-1.5 py-1 text-xs font-medium text-ink transition-colors hover:bg-hover hover:underline"
+                    >
+                      <ExternalLink className="h-3 w-3 shrink-0 text-muted" />
+                      <span className="truncate">{res.title}</span>
+                    </a>
+                  ))}
+              </div>
+            )}
 
             {evaluation.isPausedWithProgress && (
               <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-[#FEF3C7]/70 px-2 py-1 text-[11px] text-[#92400E] dark:bg-[#D97706]/20 dark:text-[#FCD34D]">
@@ -523,55 +549,11 @@ function SkillNodeCardComponent({ data, selected }: NodeProps<SkillFlowNode>) {
             )}
 
             {isLocked && evaluation.totalPrereqCount > 0 && (
-              <div className="font-mono-tabular mt-2 text-[11px] text-[#929AAB]">
+              <div className="font-mono-tabular mt-2 text-[11px] text-muted">
                 Prerequisites met: {evaluation.satisfiedPrereqCount} /{" "}
                 {evaluation.requiredPrereqCount}
               </div>
             )}
-
-            {/* Upcoming Trails / Next Paths Section */}
-            <div className="mt-3 border-t border-[#EEEEEE] pt-2.5 dark:border-[#393E46]">
-              <div className="flex items-center justify-between text-[10.5px] font-medium text-[#393E46] dark:text-[#F7F7F7]">
-                <span className="inline-flex items-center gap-1">
-                  <Sparkles className="h-3 w-3 text-[#929AAB]" />
-                  Upcoming paths
-                </span>
-                {totalDownstreamCount > 0 && (
-                  <span className="font-mono-tabular text-[#929AAB]">
-                    {totalDownstreamCount} downstream
-                  </span>
-                )}
-              </div>
-
-              {upcomingTrails.length === 0 ? (
-                <p className="mt-1 text-[11.5px] text-[#929AAB]">
-                  Apex milestone — completes this branch.
-                </p>
-              ) : (
-                <ul className="mt-1.5 space-y-1">
-                  {upcomingTrails.slice(0, 4).map((next) => {
-                    const nextDot = CIRCLE_THEMES[next.state].dotClass;
-                    return (
-                      <li
-                        key={next.id}
-                        className="flex items-center justify-between gap-2 text-[11.5px] text-[#393E46] dark:text-[#EEEEEE]"
-                      >
-                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-                          <ArrowRight className="h-3 w-3 shrink-0 text-[#929AAB]" />
-                          <span className="truncate">{next.title}</span>
-                        </span>
-                        <span className={`h-2 w-2 shrink-0 rounded-full ${nextDot}`} />
-                      </li>
-                    );
-                  })}
-                  {upcomingTrails.length > 4 && (
-                    <li className="font-mono-tabular text-[10.5px] text-[#929AAB]">
-                      +{upcomingTrails.length - 4} more direct paths
-                    </li>
-                  )}
-                </ul>
-              )}
-            </div>
           </div>
         </div>
       )}

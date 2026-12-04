@@ -1,10 +1,11 @@
 import type { LayoutDirection, TrailEdge, TrailNode } from "@/core/dag/types";
-import ELK from "elkjs/lib/elk.bundled.js";
 
-let elkInstance: ELK | null = null;
+type ElkInstance = InstanceType<typeof import("elkjs/lib/elk.bundled.js").default>;
+let elkInstance: ElkInstance | null = null;
 
-function getElk(): ELK {
+async function getElk(): Promise<ElkInstance> {
   if (!elkInstance) {
+    const { default: ELK } = await import("elkjs/lib/elk.bundled.js");
     elkInstance = new ELK();
   }
   return elkInstance;
@@ -161,7 +162,7 @@ export async function computeAutoLayoutPositions(
     return computeRadialPositions(activeNodes, activeEdges);
   }
 
-  const elk = getElk();
+  const elk = await getElk();
   const layoutResult = await elk.layout({
     id: "aptrail-root",
     layoutOptions: {

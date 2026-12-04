@@ -1,5 +1,20 @@
 import { z } from "zod";
 
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+export function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeImageUrl(raw: string): boolean {
+  return isSafeHttpUrl(raw) || SAFE_DATA_IMAGE_RE.test(raw);
+}
+
 export const ChecklistItemSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
@@ -25,18 +40,26 @@ export const MetricConfigSchema = z.discriminatedUnion("kind", [
 export const ResourceLinkSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
-  url: z.string().min(1),
+  url: z
+    .string()
+    .min(1)
+    .refine(isSafeHttpUrl, { message: "Resource URL must use http:// or https://" }),
 });
+
+const SafeImageUrlSchema = z
+  .string()
+  .refine(isSafeImageUrl, { message: "Image URL must use http(s) or a valid base64 data:image" });
 
 export const PortableNodeSchema = z.object({
   id: z.string().min(1),
   type: z.enum(["root", "domain", "skill", "milestone"]).default("skill"),
+  customLabel: z.string().optional(),
   title: z.string().min(1),
   summary: z.string().default(""),
   notesMd: z.string().default(""),
   iconName: z.string().nullable().optional(),
-  iconImageUrl: z.string().nullable().optional(),
-  imageUrl: z.string().nullable().optional(),
+  iconImageUrl: SafeImageUrlSchema.nullable().optional(),
+  imageUrl: SafeImageUrlSchema.nullable().optional(),
   showImageAsNode: z.boolean().optional(),
   imageSize: z.number().min(48).max(240).optional(),
   nodeSize: z.number().min(32).max(180).optional(),
@@ -60,6 +83,16 @@ export const PortableEdgeSchema = z.object({
   label: z.string().nullable().default(null),
 });
 
+export const PortableTextBoxSchema = z.object({
+  id: z.string().min(1),
+  text: z.string().default(""),
+  positionX: z.number(),
+  positionY: z.number(),
+  width: z.number().min(80).max(900).default(220),
+  height: z.number().min(44).max(600).optional(),
+  fontSize: z.enum(["sm", "md", "lg"]).default("md"),
+});
+
 export const AptrailPortableSchema = z.object({
   schemaVersion: z.literal(1),
   exportedAt: z.string(),
@@ -71,6 +104,7 @@ export const AptrailPortableSchema = z.object({
   }),
   nodes: z.array(PortableNodeSchema).min(1),
   edges: z.array(PortableEdgeSchema).default([]),
+  textBoxes: z.array(PortableTextBoxSchema).optional(),
 });
 
 export type AptrailPortableDocument = z.infer<typeof AptrailPortableSchema>;

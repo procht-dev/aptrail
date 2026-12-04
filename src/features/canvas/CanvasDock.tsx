@@ -5,7 +5,6 @@ import { useUiStore } from "@/store/ui-store";
 import {
   Crosshair,
   Eye,
-  GitBranchPlus,
   Magnet,
   Maximize2,
   Moon,
@@ -14,23 +13,23 @@ import {
   Plus,
   Redo2,
   Sun,
+  Type,
   Undo2,
 } from "lucide-react";
 
 interface CanvasDockProps {
   onFitView: () => void;
+  onAddTextBox?: () => void;
 }
 
-export function CanvasDock({ onFitView }: CanvasDockProps) {
-  const activeBoard = useBoardStore((s) => s.activeBoard);
+export function CanvasDock({ onFitView, onAddTextBox }: CanvasDockProps) {
   const addStandaloneNode = useBoardStore((s) => s.addStandaloneNode);
-  const spawnChildNode = useBoardStore((s) => s.spawnChildNode);
+  const addTextBox = useBoardStore((s) => s.addTextBox);
   const undo = useBoardStore((s) => s.undo);
   const redo = useBoardStore((s) => s.redo);
   const canUndo = useBoardStore((s) => s.undoStack.length > 0);
   const canRedo = useBoardStore((s) => s.redoStack.length > 0);
 
-  const selectedNodeId = useUiStore((s) => s.selectedNodeId);
   const isEditMode = useUiStore((s) => s.isEditMode);
   const toggleEditMode = useUiStore((s) => s.toggleEditMode);
   const snapToGrid = useUiStore((s) => s.snapToGrid);
@@ -42,22 +41,23 @@ export function CanvasDock({ onFitView }: CanvasDockProps) {
   const autoCenterOnHover = useUiStore((s) => s.autoCenterOnHover);
   const toggleAutoCenterOnHover = useUiStore((s) => s.toggleAutoCenterOnHover);
   const requestLocateOnCanvas = useUiStore((s) => s.requestLocateOnCanvas);
+  const setEditingTextBoxId = useUiStore((s) => s.setEditingTextBoxId);
 
   return (
-    <div className="animate-dock-enter pointer-events-auto absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-[#393E46]/12 bg-white/92 px-2 py-1.5 shadow-[0_10px_30px_rgba(57,62,70,0.10),0_2px_6px_rgba(57,62,70,0.05)] backdrop-blur-md dark:border-[#F7F7F7]/10 dark:bg-[#2B2F36]/92 dark:shadow-[0_14px_38px_rgba(0,0,0,0.48),0_2px_8px_rgba(0,0,0,0.3)]">
+    <div className="animate-dock-enter pointer-events-auto absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-ink/12 bg-card/92 px-2 py-1.5 shadow-[0_10px_30px_rgba(0,0,0,0.12)] backdrop-blur-md dark:bg-panel/92 dark:shadow-[0_14px_38px_rgba(0,0,0,0.48)]">
       {/* View / Edit Mode Toggle */}
       <button
         type="button"
         onClick={toggleEditMode}
+        aria-pressed={isEditMode}
+        aria-label={isEditMode ? "Switch to View-only mode" : "Enable Edit mode"}
         title={
-          isEditMode
-            ? "Switch to View-only mode"
-            : "Enable Edit mode (add/connect/edit nodes)"
+          isEditMode ? "Switch to View-only mode" : "Enable Edit mode (add/connect/edit nodes)"
         }
-        className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] font-medium ${
+        className={`btn-press flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium ${
           isEditMode
-            ? "bg-[#393E46] text-[#F7F7F7] shadow-sm dark:bg-[#EEEEEE] dark:text-[#22252A]"
-            : "bg-[#EEEEEE] text-[#393E46] hover:bg-[#E4E4E4] dark:bg-[#22252A] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
+            ? "bg-contrast text-on-contrast shadow-sm"
+            : "bg-panel text-ink hover:bg-hover dark:bg-canvas"
         }`}
       >
         {isEditMode ? (
@@ -67,13 +67,13 @@ export function CanvasDock({ onFitView }: CanvasDockProps) {
           </>
         ) : (
           <>
-            <Eye className="h-3.5 w-3.5 text-[#929AAB]" />
+            <Eye className="h-3.5 w-3.5 text-muted" />
             <span>Viewing</span>
           </>
         )}
       </button>
 
-      <div className="mx-1 h-4 w-[1px] bg-[#393E46]/12 dark:bg-[#F7F7F7]/12" />
+      <div className="mx-1 h-4 w-[1px] bg-ink/12" />
 
       {isEditMode ? (
         <>
@@ -83,39 +83,37 @@ export function CanvasDock({ onFitView }: CanvasDockProps) {
               const id = addStandaloneNode({ title: "New node" });
               if (id) requestLocateOnCanvas(id, true);
             }}
-            className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] font-medium text-[#393E46] hover:bg-[#EEEEEE] dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
+            className="btn-press flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-hover"
             title="Add a standalone node on the canvas"
           >
-            <Plus className="h-3.5 w-3.5 text-[#929AAB]" />
+            <Plus className="h-3.5 w-3.5 text-muted" />
             <span>Node</span>
           </button>
 
           <button
             type="button"
-            disabled={!selectedNodeId}
             onClick={() => {
-              if (selectedNodeId) {
-                const childId = spawnChildNode(selectedNodeId);
-                if (childId) requestLocateOnCanvas(childId, true);
+              if (onAddTextBox) {
+                onAddTextBox();
+              } else {
+                const id = addTextBox();
+                if (id) setEditingTextBoxId(id);
               }
             }}
-            className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] font-medium text-[#393E46] hover:bg-[#EEEEEE] disabled:cursor-not-allowed disabled:opacity-40 dark:text-[#F7F7F7] dark:hover:bg-[#393E46]"
-            title="Branch child node from selected node (C)"
+            className="btn-press flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-hover"
+            title="Add a text box on the canvas"
           >
-            <GitBranchPlus className="h-3.5 w-3.5 text-[#929AAB]" />
-            <span className="hidden sm:inline">Branch</span>
-            <kbd className="font-mono-tabular hidden rounded border border-[#393E46]/12 bg-[#F7F7F7] px-1 text-[10px] text-[#929AAB] dark:border-[#F7F7F7]/12 dark:bg-[#22252A] sm:inline">
-              C
-            </kbd>
+            <Type className="h-3.5 w-3.5 text-muted" />
+            <span>Text</span>
           </button>
 
           <button
             type="button"
             onClick={toggleSnapToGrid}
-            className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] font-medium ${
-              snapToGrid
-                ? "bg-[#EEEEEE] text-[#393E46] dark:bg-[#393E46] dark:text-[#F7F7F7]"
-                : "text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
+            aria-pressed={snapToGrid}
+            aria-label="Toggle grid snapping"
+            className={`btn-press flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium ${
+              snapToGrid ? "bg-hover text-ink" : "text-muted hover:bg-hover hover:text-ink"
             }`}
             title="Snap nodes to the background grid while dragging"
           >
@@ -123,17 +121,19 @@ export function CanvasDock({ onFitView }: CanvasDockProps) {
             <span className="hidden sm:inline">Snap</span>
           </button>
 
-          <div className="mx-1 h-4 w-[1px] bg-[#393E46]/12 dark:bg-[#F7F7F7]/12" />
+          <div className="mx-1 h-4 w-[1px] bg-ink/12" />
         </>
       ) : (
         <>
           <button
             type="button"
             onClick={toggleDoubleClickToProgress}
-            className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] font-medium ${
+            aria-pressed={doubleClickToProgress}
+            aria-label="Toggle double-click to complete node"
+            className={`btn-press flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium ${
               doubleClickToProgress
-                ? "bg-[#EEEEEE] text-[#393E46] dark:bg-[#393E46] dark:text-[#F7F7F7]"
-                : "text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
+                ? "bg-hover text-ink"
+                : "text-muted hover:bg-hover hover:text-ink"
             }`}
             title="Double-click a node to mark complete or +1 counter"
           >
@@ -141,42 +141,44 @@ export function CanvasDock({ onFitView }: CanvasDockProps) {
             <span className="hidden sm:inline">2×Click complete</span>
           </button>
 
-          <div className="mx-1 h-4 w-[1px] bg-[#393E46]/12 dark:bg-[#F7F7F7]/12" />
+          <div className="mx-1 h-4 w-[1px] bg-ink/12" />
         </>
       )}
 
       <button
         type="button"
         onClick={toggleAutoCenterOnHover}
-        className={`hidden items-center gap-1 rounded-xl px-2.5 py-1.5 text-[12px] font-medium md:flex ${
-          autoCenterOnHover
-            ? "bg-[#EEEEEE] text-[#393E46] dark:bg-[#393E46] dark:text-[#F7F7F7]"
-            : "text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
+        aria-pressed={autoCenterOnHover}
+        aria-label="Toggle auto-center on node hover"
+        className={`btn-press hidden items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium md:flex ${
+          autoCenterOnHover ? "bg-hover text-ink" : "text-muted hover:bg-hover hover:text-ink"
         }`}
         title="Center node automatically when hovered"
       >
         <Crosshair className="h-3.5 w-3.5" />
-        <span className="text-[11.5px]">Hover focus</span>
+        <span>Hover focus</span>
       </button>
 
       <button
         type="button"
         onClick={onFitView}
-        className="flex items-center gap-1 rounded-xl px-2 py-1.5 text-[12px] text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
-        title="Fit entire trail to view (F)"
+        aria-label="Fit map to view"
+        className="btn-press flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-ink"
+        title="Fit entire map to view (F)"
       >
         <Maximize2 className="h-3.5 w-3.5" />
       </button>
 
       {isEditMode && (
         <>
-          <div className="mx-1 h-4 w-[1px] bg-[#393E46]/12 dark:bg-[#F7F7F7]/12" />
+          <div className="mx-1 h-4 w-[1px] bg-ink/12" />
 
           <button
             type="button"
             disabled={!canUndo}
             onClick={undo}
-            className="rounded-xl p-1.5 text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] disabled:cursor-not-allowed disabled:opacity-35 dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
+            aria-label="Undo"
+            className="btn-press rounded-xl p-1.5 text-muted hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
             title="Undo (Ctrl+Z)"
           >
             <Undo2 className="h-3.5 w-3.5" />
@@ -186,7 +188,8 @@ export function CanvasDock({ onFitView }: CanvasDockProps) {
             type="button"
             disabled={!canRedo}
             onClick={redo}
-            className="rounded-xl p-1.5 text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] disabled:cursor-not-allowed disabled:opacity-35 dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
+            aria-label="Redo"
+            className="btn-press rounded-xl p-1.5 text-muted hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
             title="Redo (Ctrl+Shift+Z)"
           >
             <Redo2 className="h-3.5 w-3.5" />
@@ -194,16 +197,17 @@ export function CanvasDock({ onFitView }: CanvasDockProps) {
         </>
       )}
 
-      <div className="mx-1 h-4 w-[1px] bg-[#393E46]/12 dark:bg-[#F7F7F7]/12" />
+      <div className="mx-1 h-4 w-[1px] bg-ink/12" />
 
       <button
         type="button"
         onClick={toggleTheme}
-        className="flex items-center gap-1 rounded-xl px-2 py-1.5 text-[12px] text-[#929AAB] hover:bg-[#EEEEEE] hover:text-[#393E46] dark:hover:bg-[#393E46] dark:hover:text-[#F7F7F7]"
+        aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+        className="btn-press flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-ink"
         title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
       >
         {theme === "dark" ? (
-          <Sun className="h-3.5 w-3.5 text-[#F7F7F7]" />
+          <Sun className="h-3.5 w-3.5 text-ink" />
         ) : (
           <Moon className="h-3.5 w-3.5" />
         )}
